@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>Glider</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.rohit.Glider</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Glider</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Glider uses your microphone when voice mode is active to capture voice commands.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Glider reads system speaker output locally to ignore video call and media audio from your Mac speakers during voice mode.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Glider transcribes voice commands on-device when supported by macOS.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Glider uses Apple Events to focus browser tabs and manage windows quickly.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Glider captures active screen frames locally for OCR, change detection, and visual grounding.</string>
+</dict>
+</plist>

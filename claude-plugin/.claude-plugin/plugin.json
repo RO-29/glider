@@ -1,0 +1,5 @@
+{
+  "name": "glider",
+  "version": "1.0.0",
+  "description": "Native macOS real-time screen control, visual annotations, and batched System-1 motor execution for Claude Code."
+}

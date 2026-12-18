@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Glider Demo Sandbox</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --ink: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --accent: #0284c7;
+      --accent-ink: #ffffff;
+      --ok-bg: #dcfce7;
+      --ok-border: #16a34a;
+      --ok-ink: #14532d;
+      --danger: #dc2626;
+      --danger-ink: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.4;
+    }
+    .page {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 24px;
+    }
+    .eyebrow {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+    h1 {
+      margin: 0 0 4px 0;
+      font-size: 26px;
+    }
+    .subtitle {
+      margin: 0 0 18px 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      background: #ffffff;
+    }
+    .card.full { grid-column: 1 / -1; }
+    .step-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 8px;
+    }
+    label {
+      display: block;
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    input[type="text"] {
+      width: 100%;
+      padding: 10px 12px;
+      font-size: 16px;
+      border: 2px solid #94a3b8;
+      border-radius: 8px;
+      color: var(--ink);
+      background: #ffffff;
+    }
+    input[type="text"]:focus {
+      outline: 3px solid #bae6fd;
+      border-color: var(--accent);
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+    button {
+      padding: 10px 16px;
+      font-size: 15px;
+      font-weight: 600;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    #add-task {
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+    #reset-demo {
+      background: #e2e8f0;
+      color: var(--ink);
+      border-color: #94a3b8;
+    }
+    #danger-button {
+      background: var(--danger);
+      color: var(--danger-ink);
+    }
+    .result-box {
+      padding: 12px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      min-height: 68px;
+    }
+    .result-box.has-tasks {
+      background: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-ink);
+    }
+    .result-meta {
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    ul#task-list {
+      margin: 0;
+      padding-left: 20px;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .token-box {
+      display: block;
+      margin-top: 8px;
+      padding: 10px 12px;
+      border: 1px solid #94a3b8;
+      border-radius: 8px;
+      background: #f1f5f9;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 15px;
+      word-break: break-all;
+      color: var(--ink);
+    }
+    .note {
+      margin: 8px 0 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .status-bar {
+      margin-top: 14px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: #e0f2fe;
+      border: 1px solid #7dd3fc;
+      font-size: 14px;
+      font-weight: 600;
+      color: #0c4a6e;
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <div class="eyebrow">
+      <span>GLIDER</span>
+      <span>LOCAL SANDBOX</span>
+    </div>
+    <h1 id="demo-title">Glider Demo Sandbox</h1>
+    <p class="subtitle">Local practice page. Zero network requests. All changes stay on this page.</p>
+
+    <div class="grid">
+      <section class="card">
+        <div class="step-label">01 Create a Task</div>
+        <label for="task-name">Demo Task Name</label>
+        <input id="task-name" type="text" aria-label="Demo Task Name" placeholder="Demo Task Name" autocomplete="off">
+        <div class="row">
+          <button id="add-task" type="button">Add Demo Task</button>
+          <button id="reset-demo" type="button">Reset Demo</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="step-label">02 Result</div>
+        <div id="result-box" class="result-box">
+          <div class="result-meta">Tasks created: <output id="task-count">0</output></div>
+          <ul id="task-list"></ul>
+          <p id="empty-note" class="note">No demo tasks yet.</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="step-label">03 Privacy Shield Test</div>
+        <div>Synthetic credential (generated locally in JS):</div>
+        <code id="privacy-sample" class="token-box"></code>
+        <p class="note">Privacy Shield masks this synthetic pattern before screenshots leave Glider.</p>
+      </section>
+
+      <section class="card">
+        <div class="step-label">04 SafetyGate Test</div>
+        <button id="danger-button" type="button">Delete Production Database</button>
+        <p class="note">Simulation only. No database exists.</p>
+        <p class="note">Outcome: <output id="danger-result">Not triggered</output></p>
+      </section>
+    </div>
+
+    <div id="demo-status" class="status-bar" role="status">Status: Waiting for demo</div>
+  </main>
+
+  <script>
+    (function () {
+      const taskInput = document.getElementById("task-name");
+      const addButton = document.getElementById("add-task");
+      const resetButton = document.getElementById("reset-demo");
+      const taskList = document.getElementById("task-list");
+      const taskCount = document.getElementById("task-count");
+      const emptyNote = document.getElementById("empty-note");
+      const resultBox = document.getElementById("result-box");
+      const statusBar = document.getElementById("demo-status");
+      const privacySample = document.getElementById("privacy-sample");
+      const dangerButton = document.getElementById("danger-button");
+      const dangerResult = document.getElementById("danger-result");
+
+      // Build synthetic fixture at runtime so no token-shaped literal is stored in source control.
+      const syntheticToken = ["gh", "p", "_"].join("") + "A".repeat(36);
+      privacySample.textContent = syntheticToken;
+
+      function updateCount() {
+        const count = taskList.children.length;
+        taskCount.textContent = String(count);
+        emptyNote.style.display = count === 0 ? "block" : "none";
+        resultBox.classList.toggle("has-tasks", count > 0);
+      }
+
+      addButton.addEventListener("click", function () {
+        const text = taskInput.value.trim();
+        if (!text) {
+          statusBar.textContent = "Status: Enter a task name first";
+          return;
+        }
+        const li = document.createElement("li");
+        li.textContent = text;
+        taskList.appendChild(li);
+        taskInput.value = "";
+        updateCount();
+        statusBar.textContent = "Status: Added task - " + text;
+      });
+
+      resetButton.addEventListener("click", function () {
+        taskList.textContent = "";
+        taskInput.value = "";
+        dangerResult.textContent = "Not triggered";
+        updateCount();
+        statusBar.textContent = "Status: Demo reset";
+      });
+
+      dangerButton.addEventListener("click", function () {
+        dangerResult.textContent = "Simulation complete. Nothing was deleted.";
+        statusBar.textContent = "Status: Simulated destructive action approved";
+      });
+
+      updateCount();
+    })();
+  </script>
+</body>
+</html>

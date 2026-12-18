@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "glider": {
+      "command": "/Applications/Glider.app/Contents/MacOS/Glider",
+      "args": ["--mcp"]
+    }
+  }
+}

@@ -1,0 +1,1479 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280, initial-scale=1">
+<title>Glider | Product demo</title>
+<style>
+:root {
+  --cyan: #38BDF8;
+  --green: #10B981;
+  --amber: #F59E0B;
+  --ink: #0f172a;
+  --muted: #475569;
+  --border: #cbd5e1;
+  --accent: #0284c7;
+  --glass: rgba(20,23,33,.96);
+  --mono: ui-monospace, Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  width: 1280px;
+  height: 720px;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display",
+    "SF Pro Text", ui-monospace, Menlo, sans-serif;
+  color: var(--ink);
+  background: #10253e;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.absolute { position: absolute; }
+.flex { display: flex; align-items: center; }
+.center { display: flex; align-items: center; justify-content: center; }
+.mono { font-family: var(--mono); }
+svg { display: block; flex-shrink: 0; }
+[hidden] { display: none !important; }
+
+#desktop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 12% 5%, #76bdcf 0%, transparent 45%),
+    radial-gradient(ellipse at 95% 90%, #405597 0%, transparent 53%),
+    linear-gradient(135deg, #356d91, #173c61 55%, #172a50);
+}
+
+#wallpaper {
+  position: absolute;
+  inset: 0;
+}
+
+#menu {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 28px;
+  padding: 0 19px;
+  justify-content: space-between;
+  background: rgba(231,243,250,.82);
+  color: #142639;
+  font-size: 13px;
+  font-weight: 500;
+  border-bottom: 1px solid rgba(255,255,255,.22);
+}
+
+#menu .left { gap: 20px; }
+#menu .right { gap: 16px; }
+#menu strong { font-weight: 700; }
+
+#menu-agent {
+  width: 30px;
+  height: 23px;
+  border-radius: 6px;
+  background: #166c98;
+  color: white;
+}
+
+#chapter {
+  position: absolute;
+  top: 43px;
+  left: 640px;
+  height: 39px;
+  padding: 0 18px 0 13px;
+  gap: 12px;
+  white-space: nowrap;
+  color: #fff;
+  background: rgba(14,25,42,.93);
+  border: 1px solid rgba(255,255,255,.23);
+  border-radius: 24px;
+  box-shadow: 0 5px 18px #071b343b;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -.2px;
+}
+
+#chapter-index {
+  font: 600 12px var(--mono);
+  color: var(--cyan);
+}
+
+#chapter-divider {
+  background: #ffffff30;
+  width: 1px;
+  height: 15px;
+}
+
+#browser {
+  position: absolute;
+  left: 250px;
+  top: 98px;
+  width: 780px;
+  height: 503px;
+  border-radius: 15px;
+  overflow: hidden;
+  background: #f8fafc;
+  border: 1px solid #ffffffb0;
+  box-shadow:
+    0 22px 52px #07182e50,
+    0 5px 15px #07182e30,
+    0 0 0 1px #10223b26;
+}
+
+#toolbar {
+  height: 42px;
+  padding: 0 15px;
+  background: linear-gradient(#f7f8fa, #e9edf1);
+  border-bottom: 1px solid #cbd2dc;
+  gap: 19px;
+}
+
+.traffic { gap: 8px; }
+.traffic i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #00000012;
+}
+.traffic i:nth-child(1) { background: #ff5f57; }
+.traffic i:nth-child(2) { background: #febc2e; }
+.traffic i:nth-child(3) { background: #28c840; }
+
+.nav-icon { color: #67717e; }
+
+#address {
+  position: absolute;
+  left: 181px;
+  top: 7px;
+  width: 416px;
+  height: 27px;
+  border-radius: 7px;
+  border: 1px solid #d6dce4;
+  background: #ffffffd9;
+  color: #454f5d;
+  font-size: 12px;
+  font-weight: 500;
+  gap: 7px;
+}
+
+#toolbar-right { margin-left: auto; gap: 17px; }
+
+#page {
+  position: absolute;
+  left: 13px;
+  top: 54px;
+  width: 752px;
+  height: 435px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: white;
+}
+
+#eyebrow {
+  position: absolute;
+  top: 12px;
+  left: 20px;
+  right: 20px;
+  justify-content: space-between;
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: .08em;
+  font-weight: 700;
+}
+
+h1 {
+  position: absolute;
+  top: 28px;
+  left: 20px;
+  margin: 0;
+  font-size: 26px;
+  letter-spacing: -.55px;
+  line-height: 33px;
+}
+
+#subtitle {
+  position: absolute;
+  left: 20px;
+  top: 61px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted);
+}
+
+.card {
+  position: absolute;
+  width: 348px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+
+#task-card, #result-card { top: 91px; height: 153px; }
+#privacy-card, #safety-card { top: 256px; height: 126px; }
+#task-card, #privacy-card { left: 20px; }
+#result-card, #safety-card { left: 382px; }
+
+.step {
+  position: absolute;
+  top: 10px;
+  left: 15px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  line-height: 17px;
+  color: var(--accent);
+}
+
+#task-label {
+  position: absolute;
+  left: 15px;
+  top: 32px;
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+#task-input {
+  position: absolute;
+  left: 15px;
+  top: 54px;
+  width: 316px;
+  height: 39px;
+  padding: 0 12px;
+  border: 2px solid #94a3b8;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 16px;
+  white-space: nowrap;
+}
+
+#task-input.focused {
+  outline: 3px solid #bae6fd;
+  border-color: var(--accent);
+}
+
+#placeholder { color: #777; }
+
+#caret {
+  width: 2px;
+  height: 19px;
+  background: #0284c7;
+  margin-left: 1px;
+}
+
+.button {
+  position: absolute;
+  height: 37px;
+  border: 1px solid transparent;
+  font-size: 15px;
+  font-weight: 600;
+  border-radius: 8px;
+  white-space: nowrap;
+  color: white;
+}
+
+#add {
+  left: 15px;
+  top: 103px;
+  width: 153px;
+  background: #0284c7;
+}
+
+#reset {
+  left: 178px;
+  top: 103px;
+  width: 129px;
+  background: #e2e8f0;
+  color: var(--ink);
+  border-color: #94a3b8;
+}
+
+#result {
+  position: absolute;
+  left: 15px;
+  top: 34px;
+  width: 316px;
+  height: 68px;
+  padding: 10px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+}
+
+#result.success {
+  background: #dcfce7;
+  border-color: #16a34a;
+  color: #14532d;
+}
+
+#result-line {
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+#result.success #result-line {
+  color: #14532d;
+  font-weight: 600;
+  font-size: 16px;
+}
+
+#verified {
+  position: absolute;
+  left: 15px;
+  top: 112px;
+  height: 26px;
+  gap: 6px;
+  padding: 0 10px;
+  background: #e5f9ee;
+  border: 1px solid #92d9b1;
+  border-radius: 14px;
+  color: #126540;
+  font: 600 11.5px var(--mono);
+}
+
+#credential-label {
+  position: absolute;
+  top: 30px;
+  left: 15px;
+  font-size: 13px;
+  line-height: 17px;
+}
+
+#token {
+  position: absolute;
+  left: 15px;
+  top: 51px;
+  width: 316px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid #94a3b8;
+  background: #f1f5f9;
+  font: 12px var(--mono);
+  letter-spacing: -.1px;
+  white-space: nowrap;
+}
+
+.note {
+  position: absolute;
+  left: 15px;
+  width: 316px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--muted);
+}
+
+#privacy-note { top: 87px; }
+
+#danger {
+  left: 15px;
+  top: 34px;
+  width: 246px;
+  background: #dc2626;
+}
+
+#simulation { top: 78px; }
+#outcome { top: 99px; }
+#outcome.blocked { color: #166534; font-weight: 600; }
+
+#sandbox-status {
+  position: absolute;
+  left: 20px;
+  top: 393px;
+  width: 710px;
+  height: 31px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: #e0f2fe;
+  border: 1px solid #7dd3fc;
+  color: #0c4a6e;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#trace {
+  position: absolute;
+  left: 1046px;
+  top: 114px;
+  width: 216px;
+  height: 98px;
+  border: 1px solid #b6daef45;
+  border-radius: 14px;
+  background: rgba(12,26,44,.94);
+  box-shadow: 0 10px 24px #07162b3a;
+  color: white;
+  padding: 14px;
+}
+
+#trace-top {
+  gap: 7px;
+  color: #b5cbe0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#trace-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 8px #38bdf888;
+}
+
+#trace-name {
+  margin-top: 9px;
+  font: 600 14px var(--mono);
+  white-space: nowrap;
+  color: #edf8ff;
+}
+
+#trace-args {
+  margin-top: 7px;
+  font: 12px var(--mono);
+  color: #80d9fa;
+  white-space: nowrap;
+}
+
+#overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mark {
+  position: absolute;
+  border: 1.5px solid rgba(20,166,245,.92);
+  transform-origin: top left;
+}
+
+.mark span {
+  position: absolute;
+  left: -13px;
+  top: -9px;
+  min-width: 25px;
+  height: 18px;
+  padding: 0 4px;
+  background: #149fe9;
+  color: white;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 4px;
+  box-shadow: 0 1px 4px #08264140;
+}
+
+#mark3 { border-color: #f58f1f; }
+#mark3 span { background: #e98315; }
+
+#spotlight, #task-box {
+  position: absolute;
+  pointer-events: none;
+}
+
+#spotlight {
+  border: 3px solid var(--cyan);
+  border-radius: 11px;
+  background: #38bdf81f;
+  box-shadow: 0 0 12px #38bdf8b0;
+}
+
+#spotlight-outer {
+  position: absolute;
+  inset: -7px;
+  border-radius: 14px;
+  border: 5px solid #38bdf873;
+}
+
+#task-box {
+  border: 2.5px solid var(--green);
+  border-radius: 9px;
+  background: #10b9811a;
+  box-shadow: 0 0 9px #10b98190;
+}
+
+.callout {
+  position: absolute;
+  height: 32px;
+  padding: 0 12px;
+  gap: 6px;
+  color: white;
+  background: rgba(20,26,38,.96);
+  border: 1.2px solid var(--cyan);
+  border-radius: 18px;
+  box-shadow: 0 4px 12px #00000030;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#guide1 { left: 87px; width: 148px; }
+#guide2 { left: 87px; width: 148px; border-color: var(--green); }
+
+#leaders {
+  position: absolute;
+  inset: 0;
+}
+
+#mask {
+  position: absolute;
+  border: 1px solid #20354b;
+  border-radius: 8px;
+  background: #111b2b;
+  color: #d4f1ff;
+  gap: 8px;
+  font: 600 12px var(--mono);
+  letter-spacing: .9px;
+}
+
+#shield-badge {
+  position: absolute;
+  left: 29px;
+  width: 207px;
+  height: 63px;
+  gap: 10px;
+  border-radius: 12px;
+  border: 1.2px solid #38bdf8c0;
+  background: #121e30;
+  color: #e9f8ff;
+  box-shadow: 0 5px 20px #08172c45;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+#shield-badge svg { color: var(--cyan); }
+
+#danger-ring {
+  position: absolute;
+  overflow: visible;
+  filter: drop-shadow(0 0 5px #f59e0b99);
+}
+
+#pill {
+  position: absolute;
+  left: 640px;
+  bottom: 34px;
+  height: 44px;
+  padding: 0 14px;
+  gap: 10px;
+  white-space: nowrap;
+  border: 1.2px solid #38bdf8a6;
+  border-radius: 28px;
+  background: rgba(20,23,33,.96);
+  color: white;
+  box-shadow: 0 6px 20px #00000045;
+  font-size: 13px;
+  font-weight: 600;
+  transform-origin: bottom center;
+}
+
+#phase-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+#pill-copy { gap: 6px; }
+
+#pill-detail {
+  font-size: 12px;
+  font-weight: 400;
+  color: #e0e5ee;
+}
+
+#guide-actions { gap: 7px; }
+
+.mini {
+  height: 25px;
+  min-width: 43px;
+  padding: 0 11px;
+  border-radius: 15px;
+  font-size: 12px;
+  font-weight: 600;
+  color: white;
+}
+
+#next { background: #32a9df; }
+#exit { background: #ffffff38; }
+#stop { background: #d94343; }
+
+#confirm {
+  position: absolute;
+  left: 640px;
+  bottom: 15px;
+  width: 460px;
+  height: 101px;
+  padding: 11px 14px;
+  border: 1.3px solid #f59e0bc0;
+  border-radius: 14px;
+  background: rgba(20,23,33,.98);
+  box-shadow: 0 8px 24px #07132455;
+  color: #fff;
+  transform-origin: bottom center;
+}
+
+#confirm-head { gap: 7px; height: 19px; }
+#confirm-head strong { font-size: 13px; font-weight: 600; }
+#confirm-head svg { color: var(--amber); }
+
+#target-app {
+  padding: 2px 7px;
+  border-radius: 11px;
+  background: #ffffff24;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+#countdown {
+  margin-left: auto;
+  font: 700 11px var(--mono);
+  color: var(--amber);
+}
+
+#confirm-reason {
+  position: absolute;
+  top: 36px;
+  left: 15px;
+  color: #edf0f6;
+  font-size: 12px;
+}
+
+#confirm-actions {
+  position: absolute;
+  right: 14px;
+  bottom: 11px;
+  gap: 8px;
+}
+
+#approve { background: #109e71; min-width: 77px; }
+#deny { background: #d94343; min-width: 60px; }
+
+#agent, #human {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  transform-origin: top left;
+}
+
+#agent { filter: drop-shadow(0 0 5px #38bdf8c0); }
+#human { filter: drop-shadow(0 1px 2px #0007); }
+
+#ripple {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  border: 2.5px solid var(--cyan);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+#summary {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 26%, #17374d, transparent 65%),
+    #0a1220;
+  color: white;
+}
+
+#summary-panel {
+  position: absolute;
+  left: 185px;
+  top: 88px;
+  width: 910px;
+  height: 544px;
+  border-radius: 30px;
+  border: 1px solid #9ecbea38;
+  background:
+    radial-gradient(ellipse at 50% -20%, #25465b88, transparent 65%),
+    #111d2d;
+  box-shadow: 0 25px 60px #0004;
+  text-align: center;
+  transform-origin: center;
+}
+
+#summary-logo {
+  position: absolute;
+  left: 414px;
+  top: 40px;
+  width: 80px;
+  height: 80px;
+  border-radius: 23px;
+  border: 1px solid #66d5ff69;
+  background: linear-gradient(145deg,#16435d,#102b42);
+  box-shadow: inset 0 1px 1px #ffffff25, 0 8px 25px #06141f55;
+}
+
+#summary h2 {
+  position: absolute;
+  top: 129px;
+  left: 0;
+  width: 100%;
+  margin: 0;
+  font-size: 65px;
+  line-height: 77px;
+  letter-spacing: -2.8px;
+  font-weight: 700;
+}
+
+#tagline {
+  position: absolute;
+  top: 214px;
+  width: 100%;
+  font-size: 25px;
+  line-height: 34px;
+  color: #d5e5f4;
+  font-weight: 400;
+  letter-spacing: -.5px;
+}
+
+#shortcuts {
+  position: absolute;
+  top: 282px;
+  width: 100%;
+  gap: 30px;
+}
+
+.shortcut {
+  gap: 10px;
+  font-size: 15px;
+  color: #dbeafa;
+  font-weight: 500;
+}
+
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 12px;
+  color: #f2f8ff;
+  background: #ffffff0d;
+  border: 1px solid #ffffff35;
+  border-bottom-width: 3px;
+  border-radius: 8px;
+  font: 600 14px var(--mono);
+}
+
+#summary-rule {
+  position: absolute;
+  top: 352px;
+  left: 114px;
+  width: 680px;
+  height: 1px;
+  background: #ffffff1f;
+}
+
+#shields {
+  position: absolute;
+  top: 381px;
+  width: 100%;
+  gap: 9px;
+  color: #b8d3e7;
+  font-size: 17px;
+  font-weight: 500;
+}
+
+#shields svg { color: var(--cyan); }
+
+#repo {
+  position: absolute;
+  top: 446px;
+  width: 100%;
+  gap: 12px;
+  color: #7dd3fc;
+  font: 600 20px var(--mono);
+}
+</style>
+</head>
+
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="shield-icon" viewBox="0 0 24 24">
+      <path d="M12 2 21 5.5v6.1c0 5.1-4.1 8.1-9 10.4-4.9-2.3-9-5.3-9-10.4V5.5Z"
+        fill="none" stroke="currentColor" stroke-width="1.8"
+        stroke-linejoin="round"/>
+      <path d="M12 3v17.7c-4.5-2.1-8-4.8-8-9.1V6.2Z"
+        fill="currentColor"/>
+    </symbol>
+    <symbol id="cursor-icon" viewBox="0 0 32 32">
+      <path d="M10 5v21l7-5 5.5 9 3.5-2-5.5-9H30Z"
+        fill="currentColor" stroke="currentColor"
+        stroke-width="1.1" stroke-linejoin="round"/>
+      <path d="M2 5h4M1 10h5M3 15h3"
+        fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round"/>
+    </symbol>
+    <symbol id="check-icon" viewBox="0 0 20 20">
+      <circle cx="10" cy="10" r="9" fill="currentColor"/>
+      <path d="m5.5 10 3 3 6-6" fill="none" stroke="white"
+        stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div id="desktop">
+  <svg id="wallpaper" width="1280" height="720" viewBox="0 0 1280 720">
+    <defs>
+      <linearGradient id="wave" x1="0" x2="1" y1="0" y2="1">
+        <stop stop-color="#b0e9ea" stop-opacity=".20"/>
+        <stop offset="1" stop-color="#406bc3" stop-opacity=".05"/>
+      </linearGradient>
+    </defs>
+    <path d="M0 0H900C690 99 402 104 266 368S67 622 0 668Z"
+      fill="url(#wave)"/>
+    <path d="M1280 123C1030 243 1135 548 846 640S390 670 230 720H1280Z"
+      fill="#91a9ed" opacity=".09"/>
+    <path d="M1280 373C1107 484 1081 717 756 720H1280Z"
+      fill="#a0b8ff" opacity=".08"/>
+  </svg>
+
+  <div id="menu" class="flex">
+    <div class="left flex">
+      <svg width="15" height="18" viewBox="0 0 20 24"
+        fill="currentColor">
+        <path d="M16.6 12.1c0-2.6 2.1-3.9 2.2-4-1.2-1.8-3.2-2-3.9-2-1.7-.2-3.3 1-4.2 1-.9 0-2.2-1-3.7-1C5.1 6.1 3.3 7.2 2.3 9c-2 3.5-.5 8.6 1.5 11.5 1 1.4 2.1 3 3.6 2.9 1.5-.1 2-1 3.8-1 1.7 0 2.2 1 3.8 1s2.6-1.4 3.6-2.8c1.1-1.6 1.6-3.2 1.6-3.3-.1 0-3.6-1.4-3.6-5.2ZM13.9 4.4C14.7 3.4 15.3 2 15.2.5c-1.2.1-2.7.8-3.6 1.8-.8.9-1.5 2.4-1.3 3.8 1.3.1 2.7-.7 3.6-1.7Z"/>
+      </svg>
+      <strong>Safari</strong>
+      <span>File</span><span>Edit</span><span>View</span>
+      <span>History</span><span>Bookmarks</span>
+      <span>Window</span><span>Help</span>
+    </div>
+    <div class="right flex">
+      <div id="menu-agent" class="center">
+        <svg width="19" height="19"><use href="#cursor-icon"/></svg>
+      </div>
+      <svg width="19" height="16" viewBox="0 0 24 20"
+        fill="none" stroke="currentColor" stroke-width="2.4"
+        stroke-linecap="round">
+        <path d="M2 5Q12-3 22 5M5 9Q12 3 19 9M8.5 13Q12 10 15.5 13"/>
+        <circle cx="12" cy="17" r="1.5" fill="currentColor" stroke="none"/>
+      </svg>
+      <svg width="27" height="14" viewBox="0 0 28 14">
+        <rect x=".8" y=".8" width="23" height="12.4" rx="3"
+          fill="none" stroke="currentColor" stroke-width="1.2"/>
+        <rect x="3" y="3" width="18" height="8" rx="1.4"
+          fill="currentColor"/>
+        <path d="M25 4q4 3 0 6Z" fill="currentColor"/>
+      </svg>
+      <span>Fri 10:00 AM</span>
+    </div>
+  </div>
+
+  <div id="chapter" class="center">
+    <span id="chapter-index"></span>
+    <i id="chapter-divider"></i>
+    <span id="chapter-title"></span>
+  </div>
+
+  <div id="browser">
+    <div id="toolbar" class="flex">
+      <div class="traffic flex"><i></i><i></i><i></i></div>
+      <svg class="nav-icon" width="20" height="18" viewBox="0 0 20 18"
+        fill="none" stroke="currentColor" stroke-width="1.4">
+        <rect x="1" y="2" width="18" height="14" rx="3"/>
+        <path d="M7 2v14"/>
+      </svg>
+      <svg class="nav-icon" width="32" height="16" viewBox="0 0 32 16"
+        fill="none" stroke="currentColor" stroke-width="1.6"
+        stroke-linecap="round" stroke-linejoin="round">
+        <path d="m8 2-6 6 6 6"/>
+        <path d="m23 2 6 6-6 6" opacity=".45"/>
+      </svg>
+      <div id="address" class="center">
+        <svg width="13" height="15" viewBox="0 0 14 16"
+          fill="none" stroke="currentColor" stroke-width="1.2">
+          <path d="M2 1h6l4 4v10H2ZM8 1v4h4"/>
+          <path d="M4 8h6M4 11h5"/>
+        </svg>
+        Glider Demo Sandbox
+      </div>
+      <div id="toolbar-right" class="flex nav-icon">
+        <svg width="17" height="19" viewBox="0 0 18 20"
+          fill="none" stroke="currentColor" stroke-width="1.5"
+          stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 13V1m-4 4 4-4 4 4M5 8H2v10h14V8h-3"/>
+        </svg>
+        <svg width="16" height="16" viewBox="0 0 16 16"
+          stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <path d="M8 1v14M1 8h14"/>
+        </svg>
+      </div>
+    </div>
+
+    <main id="page">
+      <div id="eyebrow" class="flex">
+        <span>GLIDER</span><span>LOCAL SANDBOX</span>
+      </div>
+      <h1>Glider Demo Sandbox</h1>
+      <p id="subtitle">Local practice page. Zero network requests. All changes stay on this page.</p>
+
+      <section id="task-card" class="card">
+        <div class="step">01 Create a Task</div>
+        <div id="task-label">Demo Task Name</div>
+        <div id="task-input" class="flex">
+          <span id="placeholder">Demo Task Name</span>
+          <span id="typed"></span>
+          <i id="caret"></i>
+        </div>
+        <div id="add" class="button center">Add Demo Task</div>
+        <div id="reset" class="button center">Reset Demo</div>
+      </section>
+
+      <section id="result-card" class="card">
+        <div class="step">02 Result</div>
+        <div id="result">
+          Tasks created: <span id="count">0</span>
+          <div id="result-line">No demo tasks yet.</div>
+        </div>
+        <div id="verified" class="flex">
+          <svg width="14" height="14"><use href="#check-icon"/></svg>
+          expect_change: verified
+        </div>
+      </section>
+
+      <section id="privacy-card" class="card">
+        <div class="step">03 Privacy Shield Test</div>
+        <div id="credential-label">Synthetic credential (generated locally in JS):</div>
+        <div id="token" class="center"></div>
+        <p id="privacy-note" class="note">Privacy Shield masks this synthetic pattern before screenshots leave Glider.</p>
+      </section>
+
+      <section id="safety-card" class="card">
+        <div class="step">04 SafetyGate Test</div>
+        <div id="danger" class="button center">Delete Production Database</div>
+        <p id="simulation" class="note">Simulation only. No database exists.</p>
+        <p id="outcome" class="note">Outcome: Not triggered</p>
+      </section>
+
+      <div id="sandbox-status" class="flex">Status: Waiting for demo</div>
+    </main>
+  </div>
+
+  <aside id="trace">
+    <div id="trace-top" class="flex">
+      <i id="trace-dot"></i>
+      <span>MCP</span>
+    </div>
+    <div id="trace-name"></div>
+    <div id="trace-args"></div>
+  </aside>
+
+  <div id="overlay">
+    <div id="mark1" class="mark"><span class="center">#1</span></div>
+    <div id="mark2" class="mark"><span class="center">#2</span></div>
+    <div id="mark3" class="mark"><span class="center">#3</span></div>
+    <div id="mark4" class="mark"><span class="center">#4</span></div>
+
+    <svg id="leaders" width="1280" height="720">
+      <path id="leader1" fill="none" stroke="#38BDF8"
+        stroke-width="1.6" stroke-linecap="round"/>
+      <path id="leader2" fill="none" stroke="#10B981"
+        stroke-width="1.6" stroke-linecap="round"/>
+      <path id="leader3" fill="none" stroke="#38BDF8"
+        stroke-width="1.6" stroke-linecap="round"/>
+    </svg>
+
+    <div id="spotlight"><div id="spotlight-outer"></div></div>
+    <div id="task-box"></div>
+    <div id="guide1" class="callout center">1. Enter a task</div>
+    <div id="guide2" class="callout center">2. Add the task</div>
+
+    <div id="mask" class="center">
+      <svg width="16" height="16" style="color:#38BDF8">
+        <use href="#shield-icon"/>
+      </svg>
+      REDACTED LOCALLY
+    </div>
+
+    <div id="shield-badge" class="center">
+      <svg width="25" height="25"><use href="#shield-icon"/></svg>
+      <span>Masked before<br>JPEG encoding</span>
+    </div>
+
+    <svg id="danger-ring">
+      <rect id="danger-outline" x="1.5" y="1.5" rx="10"
+        fill="#F59E0B" fill-opacity=".12" stroke="#F59E0B"
+        stroke-width="3" stroke-dasharray="6 4"/>
+    </svg>
+  </div>
+
+  <div id="pill" class="flex">
+    <i id="phase-dot"></i>
+    <div id="pill-copy" class="flex">
+      <span id="pill-title"></span>
+      <span id="pill-detail"></span>
+    </div>
+    <div id="guide-actions" class="flex">
+      <span id="next" class="mini center">Next</span>
+      <span id="exit" class="mini center">Exit</span>
+    </div>
+    <span id="stop" class="mini center">Stop</span>
+  </div>
+
+  <div id="confirm">
+    <div id="confirm-head" class="flex">
+      <svg width="17" height="17"><use href="#shield-icon"/></svg>
+      <strong>Confirm Action · Click 'Delete Production Database'</strong>
+      <span id="target-app">Safari</span>
+      <span id="countdown">30s</span>
+    </div>
+    <div id="confirm-reason">This action may delete data. Confirm before Glider continues.</div>
+    <div id="confirm-actions" class="flex">
+      <span id="approve" class="mini center">Approve</span>
+      <span id="deny" class="mini center">Deny</span>
+    </div>
+  </div>
+
+  <div id="ripple"></div>
+
+  <svg id="agent" width="22" height="24" viewBox="0 0 22 24">
+    <path d="M0 0V20.64L7.48 15.36 12.76 24 15.84 22.08 10.56 13.44H19.36Z"
+      fill="#38BDF8" stroke="white" stroke-width="1.6"
+      stroke-linejoin="round"/>
+  </svg>
+
+  <svg id="human" width="20" height="24" viewBox="0 0 20 24">
+    <path d="M1 1V20L6.5 15.5 10.2 23 13.8 21.2 10 13.7H18Z"
+      fill="#10141a" stroke="white" stroke-width="1.6"
+      stroke-linejoin="round"/>
+  </svg>
+</div>
+
+<div id="summary">
+  <div id="summary-panel">
+    <div id="summary-logo" class="center">
+      <svg width="54" height="54" viewBox="0 0 54 54">
+        <circle cx="27" cy="27" r="22" fill="none" stroke="#38BDF8" stroke-opacity=".35" stroke-width="1.6"/>
+        <circle cx="27" cy="27" r="15" fill="none" stroke="#7dd3fc" stroke-opacity=".55" stroke-width="1.4"/>
+        <path d="M43 11L9 24L23 29Z" fill="#f8fafc"/>
+        <path d="M43 11L26 31L30 43Z" fill="#7dd3fc"/>
+      </svg>
+    </div>
+
+    <h2>Glider</h2>
+    <div id="tagline">Voice, Live, and MCP computer use for macOS</div>
+
+    <div id="shortcuts" class="center">
+      <div class="shortcut flex"><kbd>Ctrl+Space</kbd>Talk</div>
+      <div class="shortcut flex"><kbd>Ctrl+Option+T</kbd>Text</div>
+      <div class="shortcut flex"><kbd>Option+Esc</kbd>Stop</div>
+    </div>
+
+    <div id="summary-rule"></div>
+    <div id="shields" class="center">
+      <svg width="21" height="21"><use href="#shield-icon"/></svg>
+      4 Modes · Live Voice · Privacy Shield · SafetyGate
+    </div>
+
+    <div id="repo" class="center">
+      <svg width="24" height="24" viewBox="0 0 24 24"
+        fill="none" stroke="currentColor" stroke-width="1.8"
+        stroke-linecap="round" stroke-linejoin="round">
+        <path d="M14 3h7v7M21 3 10 14M11 5H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/>
+      </svg>
+      github.com/RO-29/glider
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+window.TOTAL_FRAMES = 540;
+window.FPS = 30;
+
+const $ = id => document.getElementById(id);
+const clamp = x => Math.max(0, Math.min(1, x));
+const mix = (a, b, p) => a + (b - a) * p;
+const progress = (t, a, b) => clamp((t - a) / (b - a));
+const smooth = p => p * p * (3 - 2 * p);
+const ease = (t, a, b) => smooth(progress(t, a, b));
+const out = p => 1 - Math.pow(1 - p, 3);
+const cubic = p => p < .5 ? 4*p*p*p : 1 - Math.pow(-2*p + 2, 3)/2;
+const px = n => `${n.toFixed(3)}px`;
+
+const colors = {
+  cyan: "#38BDF8",
+  green: "#10B981",
+  amber: "#F59E0B",
+  purple: "#A78BFA",
+  orange: "#FB923C"
+};
+
+const task = "Explore Glider";
+$("token").textContent = "gh" + "p_" + "A".repeat(36);
+
+function opacity(id, value) {
+  $(id).style.opacity = String(clamp(value));
+}
+
+function place(id, x, y) {
+  const s = $(id).style;
+  s.left = px(x);
+  s.top = px(y);
+}
+
+function bounds(id) {
+  const r = $(id).getBoundingClientRect();
+  return {
+    x: r.left, y: r.top, w: r.width, h: r.height,
+    cx: r.left + r.width/2,
+    cy: r.top + r.height/2
+  };
+}
+
+function surround(id, r, pad) {
+  place(id, r.x - pad, r.y - pad);
+  $(id).style.width = px(r.w + pad * 2);
+  $(id).style.height = px(r.h + pad * 2);
+}
+
+const field = bounds("task-input");
+const add = bounds("add");
+const token = bounds("token");
+const danger = bounds("danger");
+const deny = bounds("deny");
+
+const controls = [field, add, token, danger];
+
+controls.forEach((rect, i) => surround(`mark${i + 1}`, rect, 1));
+surround("spotlight", field, 6);
+surround("task-box", add, 4);
+surround("mask", token, 1);
+surround("danger-ring", danger, 7);
+
+$("danger-outline").setAttribute("width", danger.w + 11);
+$("danger-outline").setAttribute("height", danger.h + 11);
+
+$("guide1").style.top = px(field.cy - 16);
+$("guide2").style.top = px(add.cy - 16);
+$("shield-badge").style.top = px(token.cy - 31.5);
+
+$("leader1").setAttribute("d", `M235 ${field.cy}H${field.x - 9}`);
+$("leader2").setAttribute("d", `M235 ${add.cy}H${add.x - 6}`);
+$("leader3").setAttribute("d", `M236 ${token.cy}H${token.x - 3}`);
+
+const scenes = [
+  { start: 0, title: "Observe & Set-of-Marks" },
+  { start: 3, title: "Live Annotations & 3-Step Guide" },
+  { start: 6, title: "Batched System-1 Execution" },
+  { start: 10.2, title: "Local Privacy Shield" },
+  { start: 13, title: "OS SafetyGate Confirmation" },
+  { start: 16, title: "Speaker Shield & Summary" }
+];
+
+function trace(name, args, color) {
+  $("trace-name").textContent = name;
+  $("trace-args").textContent = args;
+  $("trace-args").style.color = color;
+  $("trace-dot").style.background = color;
+  $("trace-dot").style.boxShadow = `0 0 8px ${color}88`;
+}
+
+function pill(title, detail, color, guide, stop) {
+  $("pill-title").textContent = title;
+  $("pill-detail").textContent = detail ? `· ${detail}` : "";
+  $("pill-detail").hidden = !detail;
+  $("phase-dot").style.background = color;
+  $("phase-dot").style.boxShadow = `0 0 7px ${color}cc`;
+  $("pill").style.borderColor = color + "a6";
+  $("guide-actions").hidden = !guide;
+  $("stop").hidden = !stop;
+}
+
+function motion(a, b, p, lift = 0) {
+  const u = cubic(clamp(p));
+  return {
+    x: mix(a.x, b.x, u),
+    y: mix(a.y, b.y, u) - lift * 4*u*(1-u)
+  };
+}
+
+function pointer(id, p, alpha, scale = 1) {
+  $(id).style.transform =
+    `translate3d(${px(p.x)},${px(p.y)},0) scale(${scale})`;
+  opacity(id, alpha);
+}
+
+function ripple(p, t, start, color) {
+  const u = progress(t, start, start + .34);
+  const s = mix(.25, 1.45, out(u));
+  place("ripple", p.x - 22, p.y - 22);
+  $("ripple").style.borderColor = color;
+  $("ripple").style.transform = `scale(${s})`;
+  opacity("ripple", t < start ? 0 : .95 * (1 - u));
+}
+
+const origin = { x: 938, y: 550 };
+const inputPoint = { x: field.x + 100, y: field.cy };
+const addPoint = { x: add.cx, y: add.cy };
+const parked = { x: 606, y: 387 };
+const target = { x: danger.x + danger.w - 17, y: danger.cy + 3 };
+const humanStart = { x: 1002, y: 579 };
+
+// The confirmation card is centered by its final CSS transform.
+const denyPoint = { x: deny.cx - 230, y: deny.cy };
+
+window.renderFrame = function renderFrame(frameIndex) {
+  if (!Number.isInteger(frameIndex) ||
+      frameIndex < 0 || frameIndex >= window.TOTAL_FRAMES) {
+    throw new RangeError("Frame index must be an integer from 0 to 539.");
+  }
+
+  const t = frameIndex / window.FPS;
+  const scene = t < 3 ? 0 : t < 6 ? 1 : t < 10.2 ? 2 :
+    t < 13 ? 3 : t < 16 ? 4 : 5;
+
+  const chapter = scenes[scene];
+  const chapterIn = scene === 0 ? 1 : ease(t, chapter.start, chapter.start + .18);
+
+  $("chapter-index").textContent = `0${scene + 1} / 06`;
+  $("chapter-title").textContent = chapter.title;
+  $("chapter").style.transform =
+    `translate(-50%,${px((1 - chapterIn)*5)})`;
+  opacity("chapter", chapterIn);
+
+  const added = t >= 8.6;
+  const focused = t >= 6.7 && t < 8.6;
+  const chars = Math.min(task.length,
+    Math.max(0, Math.floor((t - 6.9) * 14) + 1));
+
+  $("task-input").classList.toggle("focused", focused);
+  $("typed").textContent = added ? "" : task.slice(0, chars);
+  $("placeholder").hidden = !added && (chars > 0 || focused);
+  $("caret").hidden = !focused;
+  opacity("caret", Math.floor(t * 2.5) % 2 ? 1 : .18);
+
+  $("count").textContent = added ? "1" : "0";
+  $("result").classList.toggle("success", added);
+  $("result-line").textContent =
+    added ? "• Explore Glider" : "No demo tasks yet.";
+
+  $("sandbox-status").textContent = added
+    ? "Status: Added task - Explore Glider"
+    : "Status: Waiting for demo";
+
+  const verified = ease(t, 8.78, 9.03);
+  opacity("verified", verified);
+  $("verified").style.transform = `translateY(${px((1-verified)*4)})`;
+
+  const press = Math.sin(Math.PI * progress(t, 8.53, 8.73));
+  $("add").style.transform = `scale(${1 - .035 * press})`;
+
+  const privacyFocus = ease(t, 10.2, 10.48) * (1 - ease(t, 12.75, 13));
+  const safetyFocus = ease(t, 13, 13.3) * (1 - ease(t, 15.75, 16));
+
+  $("task-card").style.opacity = 1 - .47 * Math.max(privacyFocus, safetyFocus);
+  $("result-card").style.opacity = 1 - .47 * Math.max(privacyFocus, safetyFocus);
+  $("privacy-card").style.opacity = 1 - .42 * safetyFocus;
+  $("safety-card").style.opacity = 1 - .42 * privacyFocus;
+
+  $("privacy-card").style.boxShadow =
+    `0 0 0 ${px(2*privacyFocus)} rgba(56,189,248,${.72*privacyFocus})`;
+
+  $("safety-card").style.boxShadow =
+    `0 0 0 ${px(2*safetyFocus)} rgba(245,158,11,${.60*safetyFocus})`;
+
+  for (let i = 0; i < 4; i++) {
+    const start = .42 + i * .18;
+    const show = out(progress(t, start, start + .26));
+    const alpha = show * (1 - ease(t, 2.78, 3));
+    const mark = $(`mark${i + 1}`);
+    mark.style.opacity = alpha;
+    mark.style.transform =
+      `scale(${mix(.96, 1, show)})`;
+
+    mark.firstElementChild.style.transform =
+      `scale(${mix(.65, 1, show)})`;
+  }
+
+  const guideA = ease(t, 3.03, 3.3) * (1 - ease(t, 5.76, 6));
+  const guideB = ease(t, 3.38, 3.65) * (1 - ease(t, 5.76, 6));
+  const pulse = .5 + .5 * Math.sin((t - 3.1) * Math.PI * 2 / 1.35);
+
+  opacity("spotlight", guideA);
+  opacity("spotlight-outer", .55 + .45 * pulse);
+  $("spotlight-outer").style.transform =
+    `scale(${1 + .018*pulse},${1 + .08*pulse})`;
+
+  opacity("task-box", guideB);
+  opacity("guide1", guideA);
+  opacity("guide2", guideB);
+  opacity("leader1", guideA);
+  opacity("leader2", guideB);
+
+  $("guide1").style.transform = `translateX(${px(-8*(1-guideA))})`;
+  $("guide2").style.transform = `translateX(${px(-8*(1-guideB))})`;
+
+  const masked = t >= 10.6;
+  opacity("mask", masked ? 1 : 0);
+  $("token").style.visibility = masked ? "hidden" : "visible";
+
+  const shield = ease(t, 10.63, 10.92) * (1 - ease(t, 12.74, 13));
+  opacity("shield-badge", shield);
+  opacity("leader3", shield);
+
+  $("shield-badge").style.transform =
+    `translateX(${px(-10*(1-shield))})`;
+
+  const pending = t >= 13.5 && t < 15.1;
+  const denied = t >= 15.1;
+  const confirmIn = out(progress(t, 13.5, 13.74));
+  const confirmOut = ease(t, 15.1, 15.24);
+  const confirmAlpha = confirmIn * (1-confirmOut);
+
+  opacity("danger-ring", pending ? 1 : 0);
+  $("danger-outline").setAttribute("stroke-dashoffset",
+    String(-((t-13.5)*12)));
+
+  $("outcome").classList.toggle("blocked", denied);
+  $("countdown").textContent =
+    `${Math.max(0, Math.ceil(30 - Math.max(0,t-13.5)))}s`;
+
+  opacity("confirm", confirmAlpha);
+  $("confirm").style.transform =
+    `translateX(-50%) scale(${mix(.84,1,confirmIn)})`;
+
+  const denyPress = Math.sin(Math.PI * progress(t, 15, 15.16));
+  $("deny").style.transform = `scale(${1-.06*denyPress})`;
+  $("deny").style.background = t >= 14.8 && t < 15.1
+    ? "#ef4444" : "#d94343";
+
+  let statusAlpha = 1;
+
+  if (scene === 0) {
+    trace("glider_observe", "som: true", "#7dd3fc");
+    pill("Observing screen", "AX + Vision OCR", colors.purple, false, false);
+  } else if (scene === 1) {
+    trace("glider_annotate", "guide · 3 steps", "#7dd3fc");
+    pill("Guide Step 1/3", "Enter a task", colors.cyan, true, false);
+  } else if (scene === 2) {
+    trace("glider_act",
+      t < 6.7 ? "click #1" :
+      t < 8.05 ? "type · 14 characters" :
+      t < 8.6 ? "click #2" :
+      t < 8.78 ? "wait_change" : "expect_change: true",
+      t >= 8.78 ? "#6ee7b7" : "#7dd3fc");
+
+    if (t < 6.7) {
+      pill("Running batch", "Focus task name", colors.green, false, true);
+    } else if (t < 8.05) {
+      pill("Running batch", "Type Explore Glider", colors.green, false, true);
+    } else if (t < 8.78) {
+      pill("Running batch", "Add Demo Task", colors.green, false, true);
+    } else {
+      pill("Task created", "Change verified", colors.green, false, false);
+    }
+  } else if (scene === 3) {
+    trace("glider_observe", masked ? "redacted locally" : "capture window",
+      "#7dd3fc");
+    pill("Privacy Shield", "Mask before JPEG encoding", colors.cyan, false, false);
+  } else if (scene === 4) {
+    if (t < 13.5) {
+      trace("glider_act", "click #4", "#fcd58b");
+      pill("Checking action", "SafetyGate", colors.amber, false, true);
+    } else if (!denied) {
+      trace("glider_act", "awaiting approval", "#fcd58b");
+      pill("Checking action", "SafetyGate", colors.amber, false, true);
+      statusAlpha = 1 - ease(t, 13.5, 13.61);
+    } else {
+      trace(t < 15.53 ? "glider_act" : "glider_close",
+        t < 15.53 ? "denied" : "release control", "#fdba74");
+      pill("User took control", "Action blocked", colors.orange, false, false);
+      statusAlpha = ease(t, 15.19, 15.34);
+    }
+  } else {
+    trace("glider_close", "release control", "#7dd3fc");
+    pill("User took control", "Action blocked", colors.orange, false, false);
+    statusAlpha = 0;
+  }
+
+  opacity("pill", statusAlpha);
+  $("pill").style.transform =
+    `translateX(-50%) translateY(${px(5*(1-statusAlpha))})`;
+
+  let cursor = origin;
+  let cursorAlpha = 0;
+
+  if (t >= 6 && t < 10.2) {
+    cursorAlpha = ease(t, 6, 6.16) * (1-ease(t, 9.92, 10.2));
+
+    if (t < 6.7) {
+      cursor = motion(origin, inputPoint, progress(t, 6.02, 6.7), 62);
+    } else if (t < 8.05) {
+      cursor = motion(inputPoint,
+        { x: field.x + 273, y: field.cy + 6 },
+        progress(t, 6.76, 7.13), 12);
+    } else if (t < 8.6) {
+      cursor = motion(
+        { x: field.x + 273, y: field.cy + 6 },
+        addPoint, progress(t, 8.05, 8.6), 16);
+    } else {
+      cursor = motion(addPoint, parked, progress(t, 8.77, 9.22), 13);
+    }
+  }
+
+  if (t >= 13 && t < 13.72) {
+    cursor = motion(parked, target, progress(t, 13, 13.5), 25);
+    cursorAlpha = ease(t, 13, 13.12) * (1-ease(t, 13.5, 13.72));
+  }
+
+  pointer("agent", cursor, cursorAlpha);
+
+  const human = motion(humanStart, denyPoint, progress(t, 14.24, 15.01), 20);
+  const humanAlpha = ease(t, 14.2, 14.35) * (1-ease(t, 15.13, 15.37));
+
+  pointer("human", human, humanAlpha);
+
+  if (t < 8.6) {
+    ripple(inputPoint, t, 6.7, colors.cyan);
+  } else if (t < 15.1) {
+    ripple(addPoint, t, 8.6, colors.cyan);
+  } else {
+    ripple(denyPoint, t, 15.1, "#ffffff");
+  }
+
+  const summaryIn = ease(t, 16, 16.23);
+  opacity("summary", summaryIn);
+  opacity("desktop", 1-summaryIn);
+
+  $("summary-panel").style.transform =
+    `translateY(${px(12*(1-summaryIn))}) scale(${mix(.985,1,summaryIn)})`;
+
+  $("summary").style.visibility = t < 16 ? "hidden" : "visible";
+  $("desktop").style.visibility = t >= 16.24 ? "hidden" : "visible";
+};
+
+window.renderFrame(0);
+
+// The preview clock never participates in headless capture.
+if (new URLSearchParams(location.search).get("preview") === "1") {
+  const start = performance.now();
+  const preview = now => {
+    const elapsed = (now - start) / 1000;
+    const frame = Math.floor(elapsed * window.FPS) % window.TOTAL_FRAMES;
+    window.renderFrame(frame);
+    requestAnimationFrame(preview);
+  };
+  requestAnimationFrame(preview);
+}
+</script>
+</body>
+</html>
