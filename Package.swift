@@ -10,14 +10,21 @@ let package = Package(
         .executable(name: "Glider", targets: ["GliderApp"]),
         .library(name: "GliderCore", targets: ["GliderCore"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.3", traits: [])
+    ],
     targets: [
         .target(
             name: "GliderCore",
+            dependencies: [
+                .product(name: "FluidAudio", package: "FluidAudio")
+            ],
             path: "Sources/GliderCore",
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("AVFoundation"),
+                .linkedFramework("CoreML"),
                 .linkedFramework("Speech"),
                 .linkedFramework("Vision"),
                 .linkedFramework("ScreenCaptureKit"),

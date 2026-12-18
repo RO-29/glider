@@ -252,20 +252,117 @@ public struct SettingsView: View {
     }
 
     private var voiceTab: some View {
-        Form {
+        let localPaths = ParakeetEngine.discoverLocalModels()
+        let speechBackendBinding = Binding<SpeechBackend>(
+            get: {
+                SpeechBackend.selectableCases.contains(state.config.speechBackend)
+                    ? state.config.speechBackend
+                    : (localPaths.parakeetDir != nil ? .parakeetLocal : .appleOnDevice)
+            },
+            set: { newBackend in
+                state.config.speechBackend = newBackend
+                state.config.speechBackendExplicitlyChosen = true
+                if newBackend == .parakeetLocal && localPaths.parakeetDir != nil {
+                    Task { await ParakeetEngine.shared.preloadIfAvailable() }
+                }
+            }
+        )
+        let customVocabBinding = Binding<String>(
+            get: { state.config.customVocabulary.joined(separator: "\n") },
+            set: { raw in
+                state.config.customVocabulary = CustomWords.parseVocabularyLines(raw)
+            }
+        )
+        return Form {
             Section("Speech Recognition") {
-                Picker("Speech Backend", selection: $state.config.speechBackend) {
-                    ForEach(SpeechBackend.allCases, id: \.self) { sb in
+                Picker("Speech Backend", selection: speechBackendBinding) {
+                    ForEach(SpeechBackend.selectableCases, id: \.self) { sb in
                         Text(sb.displayName).tag(sb)
                     }
                 }
+
+                if state.config.speechBackend == .appleOnDevice && localPaths.parakeetDir != nil {
+                    HStack {
+                        Label("Parakeet TDT v3 Ready (found local CoreML model)", systemImage: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                        Spacer()
+                        Button("Switch to Parakeet") {
+                            state.config.speechBackend = .parakeetLocal
+                            state.config.speechBackendExplicitlyChosen = true
+                            Task { await ParakeetEngine.shared.preloadIfAvailable() }
+                        }
+                        .controlSize(.small)
+                    }
+                }
+
+                if state.config.speechBackend == .parakeetLocal {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Circle()
+                                .fill(parakeetIndicatorColor(localPaths: localPaths))
+                                .frame(width: 9, height: 9)
+                            Text("Parakeet TDT v3: \(parakeetStatusSummary(localPaths: localPaths))")
+                                .font(.caption.bold())
+                            Spacer()
+                            if case .downloading(let progress, _) = state.parakeetState {
+                                ProgressView(value: progress)
+                                    .frame(width: 110)
+                            } else if localPaths.parakeetDir != nil && !state.parakeetState.isReady && state.parakeetState != .loading {
+                                Button("Load Model") {
+                                    Task { await ParakeetEngine.shared.preloadIfAvailable() }
+                                }
+                                .controlSize(.small)
+                            } else if localPaths.parakeetDir == nil {
+                                Button("Download Parakeet Model") {
+                                    Task { await ParakeetEngine.shared.downloadAndLoadModel() }
+                                }
+                                .controlSize(.small)
+                                .buttonStyle(.borderedProminent)
+                            }
+                        }
+                        if let dir = localPaths.parakeetDir {
+                            Text("Model path: \(dir.path)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        } else {
+                            Text("Downloads CoreML Parakeet TDT v3 and Silero VAD (~650 MB) to ~/Library/Application Support/Glider/models.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
                 if state.config.speechBackend == .whisperLocal {
                     TextField("Loopback Whisper URL (127.0.0.1 only)", text: $state.config.whisperLocalURL)
+                    TextField("Loopback Model Name (e.g. parakeet-tdt-0.6b-v3, whisper-1)", text: $state.config.whisperLocalModel)
                     Text("Local Whisper strictly refuses non-loopback hosts, HTTP redirects, proxies, and API keys.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+
+                if state.config.speechBackend == .openaiSTT {
+                    Picker("OpenAI STT Model", selection: $state.config.openaiSTTModel) {
+                        ForEach(LocalWhisperClient.availableOpenAISTTModels, id: \.self) { model in
+                            Text(model).tag(model)
+                        }
+                    }
+                }
+
                 TextField("Spoken Language Code (blank = auto, e.g. en, es, fr, ja)", text: $state.config.sttLanguage)
                 Toggle("Require on-device speech recognition (blocks Live Mode & remote STT)", isOn: $state.config.strictOnDeviceSpeech)
+            }
+
+            Section("Custom Vocabulary (Applied Across All Backends)") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("One term per line (merged with built-in dev terms and ~/Library/Application Support/Glider/vocabulary.txt)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: customVocabBinding)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(height: 64)
+                }
             }
 
             Section("Speaker Echo Shield & Spoken Replies") {
@@ -296,6 +393,28 @@ public struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func parakeetIndicatorColor(localPaths: ParakeetModelPaths) -> Color {
+        switch state.parakeetState {
+        case .ready: return .green
+        case .loading, .downloading: return .blue
+        case .failed: return .red
+        case .idle: return localPaths.parakeetDir != nil ? .green : .orange
+        }
+    }
+
+    private func parakeetStatusSummary(localPaths: ParakeetModelPaths) -> String {
+        switch state.parakeetState {
+        case .idle:
+            if let source = localPaths.parakeetSourceLabel {
+                let vadNote = localPaths.vadModelURL != nil ? "Silero VAD found" : "energy VAD"
+                return "Local CoreML found (\(source), \(vadNote))"
+            }
+            return "Not downloaded"
+        default:
+            return state.parakeetState.displayText
+        }
     }
 
     private var privacyTab: some View {

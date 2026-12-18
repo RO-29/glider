@@ -6,11 +6,11 @@
 
 [Watch HD demo video (1280x720, 30 fps MP4)](docs/demo.mp4) · [Interactive sandbox demo](#demo) · [Quick setup](#quick-setup) · [Execution modes](#four-execution-modes) · [MCP tools](#mcp-server-13-tools) · [Design doc](docs/DESIGN.md)
 
-Glider is a menu bar macOS application written in pure Swift 6.2 with zero third-party Swift package dependencies. It observes the screen through ScreenCaptureKit, Accessibility (`AXUIElement`), and Apple Vision OCR, runs batched desktop actions or read-only on-screen guides, streams multi-provider and real-time Live voice sessions, and protects the desktop with Privacy Shield, OS SafetyGate, Speaker Echo Shield, and a hardware human takeover tap.
+Glider is a native menu bar macOS application written in Swift 6.2. It observes the screen through ScreenCaptureKit, Accessibility (`AXUIElement`), and Apple Vision OCR, runs on-device Parakeet TDT v3 and Silero VAD speech recognition through `FluidAudio` CoreML (plus macOS 26 `DictationTranscriber` and custom vocabulary correction), executes batched desktop actions or read-only on-screen guides, streams multi-provider and real-time Live voice sessions, and protects the desktop with Privacy Shield, OS SafetyGate, Speaker Echo Shield, and a hardware human takeover tap.
 
 **Press `Option+Esc` or press `Esc` twice at any time to stop Glider immediately.**
 
-macOS 14+ · Swift 6.2 · 0 External Swift Dependencies · MCP `2024-11-05` · MIT License
+macOS 14+ · Swift 6.2 · On-Device CoreML Parakeet TDT v3 (`FluidAudio`) · MCP `2024-11-05` · MIT License
 
 ---
 
@@ -19,7 +19,7 @@ macOS 14+ · Swift 6.2 · 0 External Swift Dependencies · MCP `2024-11-05` · M
 - **Four Execution Modes**: Switch live between `Dry-run` (plan and highlight with zero input), `Background` (Accessibility-first inside the target app without moving your pointer), `Drive` (real mouse and keyboard with hardware takeover), and `Guide` (read-only visual annotations and explanations).
 - **Ten Model Providers + Offline Demo**: Run offline with the built-in scripted `Demo` model, use your local `Claude Code` or `ChatGPT Plan` (`codex`) CLI with zero API keys, connect local `Ollama`, or bring your own key for `Anthropic`, `OpenAI`, `Gemini`, `OpenRouter`, `DeepSeek`, or any `Custom OpenAI-Compatible` endpoint.
 - **Native Real-Time Live Mode**: Talk and see continuously over native `URLSessionWebSocketTask` (`Gemini Live`, `Gemini Live Duplex` with voice barge-in, `OpenAI Realtime`, or offline `Demo Live`). Every tool call still passes through SafetyGate, Privacy Shield, and the active execution mode.
-- **Hardened Voice Input and Echo Shield**: Hold Push-to-Talk (`Ctrl+Space`, or `Ctrl+Shift+Space` automatically when multiple keyboard input sources are active) or toggle continuous Voice Mode. CoreAudio `CATapDescription` and `vDSP` correlation suppress speaker bleed during video calls and media playback. Supports Apple On-Device Speech, strict loopback Local Whisper (`127.0.0.1` / `::1` only), and optional hosted STT or spoken TTS replies.
+- **Hardened Voice Input and Echo Shield**: Hold Push-to-Talk (`Ctrl+Space`, or `Ctrl+Shift+Space` automatically when multiple keyboard input sources are active) or toggle continuous Voice Mode. Runs native on-device Parakeet TDT v3 CoreML with Silero VAD (`FluidAudio`), macOS 26 `DictationTranscriber` (`SpeechAnalyzer`), `CustomWords` vocabulary correction, strict loopback Local Whisper (`127.0.0.1` / `::1` only), and optional hosted STT (`gpt-4o-transcribe`, Gemini Audio) or spoken TTS replies. CoreAudio `CATapDescription` (excluding Glider's own process) and `vDSP` correlation suppress speaker bleed during video calls and media playback, with fuzzy `"Glider"` wake-word recovery when wake-word mode is enabled.
 - **Privacy Shield and Private Single-App Mode**: Excludes password vaults at ScreenCaptureKit capture time, masks API keys, JWTs, PEM blocks, credit cards (Luhn), and secure password fields before JPEG encoding, and supports Private Single-App Mode (captures and targets one chosen app only, with zero fallback to the full display). Explicit egress disclosure shows what leaves the Mac before any external call runs.
 - **OS SafetyGate and Hardware Takeover**: Hard-blocks protected system dialogs, vaults, secure input fields, Lock Screen (`Ctrl+Cmd+Q`), Log Out (`Shift+Cmd+Q`), Force Quit (`Opt+Cmd+Esc`), obfuscated shell commands, and invalid `mailto:` links. Always asks before `Cmd+Q` or `Cmd+W`. A listen-only `CGEventTap` detects mouse or keyboard takeover (with Standard and Assistive tremor-tolerant thresholds) and releases all held keys and buttons on stop.
 - **Thirteen MCP Tools + Loopback HTTP MCP**: Connect Claude Code or any MCP client over stdio (`Glider --mcp`) or authenticated loopback HTTP (`Glider --mcp-http 127.0.0.1:8766` with `GLIDER_MCP_TOKEN`).
@@ -71,7 +71,7 @@ node demo/video/render.mjs
 
 ### Requirements
 
-- macOS 14 or later (Apple Silicon native; macOS 26 enables `SpeechAnalyzer` for Voice Mode)
+- macOS 14 or later (Apple Silicon native; on-device Parakeet TDT v3 CoreML + Silero VAD works on macOS 14+, and macOS 26 adds `DictationTranscriber` via `SpeechAnalyzer`)
 - Swift 6.2 toolchain (Xcode or Command Line Tools)
 - Python 3 (stdlib only, for the sandbox demo scripts)
 
@@ -145,7 +145,7 @@ Register the `glider` MCP server and install the Claude Code skill in one comman
 |---|---|
 | **Primary Planner (`BrainMode`)** | `demo` (offline), `claudeCode` (local CLI), `chatgptPlan` (local Codex CLI), `anthropic`, `openai`, `gemini`, `openrouter`, `deepseek`, `ollama` (local), `customOpenAI` |
 | **Decision Helper (`DecisionBackend`)** | `local` (offline heuristics), `ollama`, `openai`, `gemini`, `anthropic`, `openrouter` |
-| **Voice STT (`SpeechBackend`)** | `appleOnDevice`, `whisperLocal` (`127.0.0.1`/`::1` only), `openaiSTT`, `geminiSTT`, `deepseekSTT` |
+| **Voice STT (`SpeechBackend`)** | `parakeet-local` (on-device CoreML Parakeet TDT v3 + Silero VAD), `appleOnDevice` (macOS 26 `DictationTranscriber` / `SFSpeechRecognizer`), `whisperLocal` (`127.0.0.1`/`::1` only), `openaiSTT` (`gpt-4o-transcribe`), `geminiSTT` |
 | **Live Mode (`LiveProvider`)** | `demo`, `geminiLive`, `geminiLiveDuplex` (barge-in), `openaiRealtime` |
 | **Spoken Replies (TTS)** | Off by default; optional Apple `AVSpeechSynthesizer` or OpenAI TTS |
 

@@ -1,6 +1,6 @@
 # Glider Design Document
 
-Glider separates desktop perception, batched action execution, real-time voice and live sessions, and human safety controls inside one native Swift 6.2 macOS application with zero external Swift package dependencies.
+Glider separates desktop perception, on-device CoreML voice recognition, batched action execution, real-time live sessions, and human safety controls inside one native Swift 6.2 macOS application. It uses `FluidAudio` (with minimal `traits: []`) for offline Parakeet TDT v3 CoreML transcription and Silero VAD utterance segmentation, alongside Apple's macOS 26 `DictationTranscriber` (`SpeechAnalyzer`) and `CustomWords` vocabulary post-processing.
 
 A user or MCP client requests an observation, a visual annotation, a decision, or an ordered batch of desktop actions. Glider resolves targets locally, checks Egress Disclosure, Privacy Shield, Execution Mode, and SafetyGate rules, executes the step, records local Six-Clock timing telemetry, and returns structured state. The user keeps hardware-level override control through a listen-only `CGEventTap`.
 
@@ -99,7 +99,7 @@ flowchart LR
 | Grounding & motor | `Sources/GliderCore/Motor/{ElementResolver,BatchExecutor,InputDriver,SystemActions,ActionJournal}.swift` | 3-tier grounding, 4 execution modes, tracked held keys/buttons, localized app launch, undo journal |
 | Hardware guard | `Sources/GliderCore/Motor/HardwareGuard.swift` | Listen-only `CGEventTap`, Push-to-Talk hold, single-`Esc` clear, `Esc x2` / `Opt+Esc` stop, Assistive tolerance |
 | Privacy & SafetyGate | `Sources/GliderCore/Security/{PrivacyShield,SafetyGate,KeychainStore}.swift` | Secret redaction and scrubbing, hard-blocks, always-ask `Cmd+Q`/`W`, `mailto:` checks, Keychain slots |
-| Voice & audio | `Sources/GliderCore/Audio/{VoiceEngine,LocalWhisperClient,SpeakerEchoGuard,SpeechSynthesizer,SoundFeedback}.swift` | PTT and continuous STT, strict loopback Whisper, `CATapDescription` echo gate, optional TTS |
+| Voice & audio | `Sources/GliderCore/Audio/{VoiceEngine,ParakeetEngine,CustomWords,LocalWhisperClient,SpeakerEchoGuard,SpeechSynthesizer,SoundFeedback}.swift` | On-device Parakeet TDT v3 + Silero VAD (`FluidAudio`), macOS 26 `DictationTranscriber`, `CustomWords`, PTT finalization, strict loopback Whisper, own-PID-excluded `CATapDescription` echo gate, optional TTS |
 | HUD & UI | `Sources/GliderCore/UI/{OverlayCanvas,StatusPill,PopoverView,OnboardingView,SettingsView,ShortcutRecorderView,CommandBar}.swift` | Rich annotations, password-field skip, mode badges, 3-step onboarding, 5-tab settings |
 
 ---

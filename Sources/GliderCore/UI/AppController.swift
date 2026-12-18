@@ -182,6 +182,13 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
             openSettingsWindow(forPermissionPrompt: true)
         }
         RuntimeState.shared.log("Glider ready (Brain: \(RuntimeState.shared.config.brainMode.displayName), Mode: \(RuntimeState.shared.config.executionMode.displayName))")
+
+        // Preload local Parakeet TDT v3 CoreML model if already on disk so first dictation has zero compile stall.
+        if ParakeetEngine.hasLocalParakeetModel() {
+            Task.detached(priority: .utility) {
+                await ParakeetEngine.shared.preloadIfAvailable()
+            }
+        }
     }
 
     public func applicationWillTerminate(_ notification: Notification) {

@@ -283,10 +283,10 @@ public final class LiveSessionManager {
     private func startLiveMicrophone(ws: URLSessionWebSocketTask, token: UInt64, config: GliderConfig) {
         let engine = AVAudioEngine()
         let input = engine.inputNode
-        let hwFmt = input.inputFormat(forBus: 0)
-        guard hwFmt.sampleRate > 0 else { return }
+        let tapFmt = input.outputFormat(forBus: 0)
+        guard tapFmt.sampleRate > 0, tapFmt.channelCount > 0 else { return }
         guard let pcm16 = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true),
-              let converter = AVAudioConverter(from: hwFmt, to: pcm16) else { return }
+              let converter = AVAudioConverter(from: tapFmt, to: pcm16) else { return }
 
         let isDuplex = (config.liveProvider == .geminiLiveDuplex)
         let isOpenAI = (config.liveProvider == .openaiRealtime)

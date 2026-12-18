@@ -90,17 +90,20 @@ public enum EgressDisclosure {
 
         // 3. Speech-to-Text
         switch config.speechBackend {
+        case .parakeetLocal:
+            list.append(EgressServiceDescriptor(role: "Voice STT", vendor: "Parakeet TDT v3 (On-Device)", detail: "CoreML on this Mac", endpointIdentity: "local://parakeet-tdt-v3", isExternal: false))
         case .appleOnDevice:
             let ext = !config.strictOnDeviceSpeech
             list.append(EgressServiceDescriptor(role: "Voice STT", vendor: ext ? "Apple Speech" : "Apple On-Device", detail: ext ? "May use Apple servers" : "Stays on this Mac", endpointIdentity: ext ? "apple://speech" : "local://apple-speech", isExternal: ext))
         case .whisperLocal:
             list.append(EgressServiceDescriptor(role: "Voice STT", vendor: "Local Whisper (127.0.0.1)", detail: "Stays on this Mac", endpointIdentity: canonicalEndpointIdentity(config.whisperLocalURL), isExternal: false))
         case .openaiSTT:
-            list.append(EgressServiceDescriptor(role: "Voice STT", vendor: "OpenAI", detail: "gpt-4o-mini-transcribe", endpointIdentity: "https://api.openai.com:443", isExternal: true))
+            let sttModel = config.openaiSTTModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "gpt-4o-transcribe" : config.openaiSTTModel
+            list.append(EgressServiceDescriptor(role: "Voice STT", vendor: "OpenAI", detail: sttModel, endpointIdentity: "https://api.openai.com:443", isExternal: true))
         case .geminiSTT:
             list.append(EgressServiceDescriptor(role: "Voice STT", vendor: "Google Gemini", detail: config.geminiModel, endpointIdentity: "https://generativelanguage.googleapis.com:443", isExternal: true))
         case .deepseekSTT:
-            list.append(EgressServiceDescriptor(role: "Voice STT", vendor: "DeepSeek", detail: "deepseek:asr", endpointIdentity: "https://api.deepseek.com:443", isExternal: true))
+            list.append(EgressServiceDescriptor(role: "Voice STT", vendor: "DeepSeek", detail: "deepseek:asr (unsupported)", endpointIdentity: "https://api.deepseek.com:443", isExternal: true))
         }
 
         // 4. Optional hosted TTS
@@ -275,6 +278,8 @@ public enum ReadinessReporter {
             "brain": config.brainMode.rawValue,
             "decision_backend": config.decisionBackend.rawValue,
             "speech_backend": config.speechBackend.rawValue,
+            "parakeet_model_ready": ParakeetEngine.hasLocalParakeetModel(),
+            "silero_vad_ready": ParakeetEngine.hasLocalSileroVADModel(),
             "privacy_scope": config.privacyScope.rawValue,
             "talk_shortcut": shortcutDescription,
             "model_key_ready": hasRequiredKey(for: config),
@@ -314,6 +319,9 @@ public enum ReadinessReporter {
         public let architecture: String
         public let mode: String
         public let brain: String
+        public let speechBackend: String
+        public let parakeetModelReady: Bool
+        public let sileroVADReady: Bool
         public let ipcAlive: Bool
         public let modelKeyReady: Bool
         public let accessibility: Bool
@@ -337,6 +345,9 @@ public enum ReadinessReporter {
             architecture: currentArchitecture(),
             mode: config.executionMode.rawValue,
             brain: config.brainMode.rawValue,
+            speechBackend: config.speechBackend.rawValue,
+            parakeetModelReady: ParakeetEngine.hasLocalParakeetModel(),
+            sileroVADReady: ParakeetEngine.hasLocalSileroVADModel(),
             ipcAlive: ipcAlive,
             modelKeyReady: hasRequiredKey(for: config),
             accessibility: permissions.accessibility,
@@ -380,7 +391,7 @@ public enum ReadinessReporter {
         Mode: \(config.executionMode.displayName) (Allow Drive: \(config.allowDriveMode))
         Brain: \(config.brainMode.displayName) | Key/CLI Ready: \(hasRequiredKey(for: config))
         Decision Backend: \(config.decisionBackend.displayName)
-        Speech Backend: \(config.speechBackend.displayName) | Language: \(config.sttLanguage.isEmpty ? "auto" : config.sttLanguage)
+        Speech Backend: \(config.speechBackend.displayName) | Language: \(config.sttLanguage.isEmpty ? "auto" : config.sttLanguage) | Parakeet Local: \(ParakeetEngine.hasLocalParakeetModel()) | Silero VAD: \(ParakeetEngine.hasLocalSileroVADModel())
         Privacy Scope: \(config.privacyScope.displayName) | Shield: \(config.privacyShieldEnabled)
         Pointer Tolerance: \(config.pointerTolerance.displayName) | Talk Shortcut: \(shortcutDescription)
         Permissions:

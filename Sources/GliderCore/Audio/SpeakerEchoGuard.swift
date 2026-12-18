@@ -117,6 +117,30 @@ public final class SystemAudioMonitor: @unchecked Sendable {
         return .externalOutput
     }
 
+    public static func processObjectIDs(forPID targetPID: pid_t) -> [AudioObjectID] {
+        guard targetPID > 0 else { return [] }
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var byteSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &byteSize) == noErr,
+              byteSize >= UInt32(MemoryLayout<AudioObjectID>.size) else {
+            return []
+        }
+        let count = Int(byteSize) / MemoryLayout<AudioObjectID>.size
+        var objects = [AudioObjectID](repeating: AudioObjectID(kAudioObjectUnknown), count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &byteSize, &objects) == noErr else {
+            return []
+        }
+        return objects.filter { $0 != kAudioObjectUnknown && readPID($0) == targetPID }
+    }
+
+    public static func excludedProcessObjectIDsForOwnProcess() -> [AudioObjectID] {
+        processObjectIDs(forPID: ProcessInfo.processInfo.processIdentifier)
+    }
+
     public static func queryLiveSnapshot(excludingPID: pid_t) -> ActiveAudioSnapshot {
         let route = defaultOutputRoute()
         var addr = AudioObjectPropertyAddress(
@@ -262,11 +286,12 @@ public final class SpeakerBleedGate: @unchecked Sendable {
     }
 
     public static let sampleRate4k: Double = 4000.0
-    public static let speakerActiveThreshold: Double = 0.0045
-    public static let reverbHangoverSeconds: Double = 0.28
-    public static let correlationSuppressThreshold: Double = 0.24
-    public static let bargeInRatioThreshold: Double = 2.4
-    public static let bargeInMinMicRMS: Double = 0.06
+    public static let speakerActiveThreshold: Double = 0.010
+    public static let reverbHangoverSeconds: Double = 0.22
+    public static let correlationSuppressThreshold: Double = 0.28
+    public static let bargeInRatioThreshold: Double = 1.35
+    public static let bargeInMinMicRMS: Double = 0.018
+    public static let hangoverMinMicRMS: Double = 0.016
 
     private let lock = NSLock()
     private var hangoverUntil: Double = 0
@@ -319,7 +344,7 @@ public final class SpeakerBleedGate: @unchecked Sendable {
             suppress = true
         } else if speakerActive && (ratio <= Self.bargeInRatioThreshold || micRMS < Self.bargeInMinMicRMS) {
             suppress = true
-        } else if !speakerActive && micRMS < 0.045 {
+        } else if !speakerActive && micRMS < Self.hangoverMinMicRMS {
             suppress = true
         } else {
             suppress = false
@@ -546,7 +571,8 @@ public final class SystemSpeakerReference: @unchecked Sendable {
             return
         }
 
-        let description = CATapDescription(monoGlobalTapButExcludeProcesses: [])
+        let excludedObjects = SystemAudioMonitor.excludedProcessObjectIDsForOwnProcess()
+        let description = CATapDescription(monoGlobalTapButExcludeProcesses: excludedObjects)
         description.name = "Glider speaker echo reference"
         description.isPrivate = true
         description.muteBehavior = .unmuted

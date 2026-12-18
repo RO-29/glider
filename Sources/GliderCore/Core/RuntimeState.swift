@@ -11,6 +11,8 @@ public final class RuntimeState: ObservableObject {
     @Published public var isVoiceModeEnabled: Bool = false
     @Published public var isPushToTalkHeld: Bool = false
     @Published public var isLiveModeActive: Bool = false
+    @Published public var parakeetState: ParakeetModelState = .idle
+    @Published public var parakeetModelPath: String = ""
     @Published public var statusText: String = "Ready"
     @Published public var liveTranscript: String = ""
     @Published public var audioLevel: Double = 0
@@ -68,6 +70,7 @@ public final class RuntimeState: ObservableObject {
     public init() {
         let loaded = GliderConfig.load()
         self.config = loaded
+        self.parakeetModelPath = ParakeetEngine.discoverLocalModels().parakeetDir?.path ?? ""
         self.historyEntries = TaskAndHistoryStore.shared.listHistory()
         self.tasks = TaskAndHistoryStore.shared.listTasks()
         HardwareGuard.shared.setExecutionMode(loaded.executionMode)

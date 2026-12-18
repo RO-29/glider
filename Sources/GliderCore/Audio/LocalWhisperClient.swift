@@ -15,6 +15,11 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unche
 
 /// Strict loopback-only Whisper HTTP client (127.0.0.1 / ::1, no redirects, no proxies, no API keys) plus opt-in hosted STT adapters.
 public enum LocalWhisperClient {
+    public static let availableOpenAISTTModels: [String] = [
+        "gpt-4o-transcribe",
+        "gpt-4o-mini-transcribe"
+    ]
+
     private static let loopbackSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.connectionProxyDictionary = [:]
@@ -64,9 +69,21 @@ public enum LocalWhisperClient {
         return out
     }
 
+    /// Convert normalized 16 kHz mono Float32 samples into a RIFF WAVE Int16 payload.
+    public static func encodeWAV(floatSamples: [Float], sampleRate: UInt32 = 16_000) -> Data {
+        var pcm = Data(capacity: floatSamples.count * 2)
+        for sample in floatSamples {
+            let clamped = max(-1.0, min(1.0, sample))
+            var intVal = Int16((clamped * 32767.0).rounded()).littleEndian
+            withUnsafeBytes(of: &intVal) { pcm.append(contentsOf: $0) }
+        }
+        return encodeWAV(pcm16Data: pcm, sampleRate: sampleRate)
+    }
+
     public static func transcribeLoopbackWhisper(
         wavData: Data,
         endpointURL: String,
+        model: String = "",
         language: String = ""
     ) async -> (ok: Bool, text: String, error: String) {
         let trimmed = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -78,8 +95,15 @@ public enum LocalWhisperClient {
         req.httpMethod = "POST"
         req.timeoutInterval = 20
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        // Send no Authorization header to local whisper.cpp / mlx-whisper endpoints.
-        req.httpBody = buildMultipartAudio(wavData: wavData, boundary: boundary, model: nil, language: language)
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Send no Authorization header to local whisper.cpp / mlx-whisper / Parakeet loopback endpoints.
+        req.httpBody = buildMultipartAudio(
+            wavData: wavData,
+            boundary: boundary,
+            model: trimmedModel.isEmpty ? nil : trimmedModel,
+            language: language,
+            prompt: nil
+        )
 
         do {
             let (data, resp) = try await loopbackSession.data(for: req)
@@ -100,13 +124,15 @@ public enum LocalWhisperClient {
         backend: SpeechBackend,
         wavData: Data,
         language: String = "",
-        strictOnDeviceSpeech: Bool = false
+        strictOnDeviceSpeech: Bool = false,
+        openaiModel: String = "gpt-4o-transcribe",
+        vocabularyPrompt: String = ""
     ) async -> (ok: Bool, text: String, error: String) {
         if strictOnDeviceSpeech {
             return (false, "", "Blocked hosted STT: 'Require on-device speech recognition' is enabled")
         }
         switch backend {
-        case .appleOnDevice, .whisperLocal:
+        case .parakeetLocal, .appleOnDevice, .whisperLocal:
             return (false, "", "Not a hosted STT backend")
 
         case .openaiSTT:
@@ -116,13 +142,22 @@ public enum LocalWhisperClient {
             guard let url = URL(string: "https://api.openai.com/v1/audio/transcriptions") else {
                 return (false, "", "Invalid OpenAI STT URL")
             }
+            let resolvedModel = openaiModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "gpt-4o-transcribe"
+                : openaiModel.trimmingCharacters(in: .whitespacesAndNewlines)
             let boundary = "GliderSTT-\(UUID().uuidString)"
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
             req.timeoutInterval = 20
             req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-            req.httpBody = buildMultipartAudio(wavData: wavData, boundary: boundary, model: "gpt-4o-mini-transcribe", language: language)
+            req.httpBody = buildMultipartAudio(
+                wavData: wavData,
+                boundary: boundary,
+                model: resolvedModel,
+                language: language,
+                prompt: vocabularyPrompt
+            )
             do {
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -142,11 +177,13 @@ public enum LocalWhisperClient {
                 return (false, "", "Invalid Gemini STT URL")
             }
             let langNote = language.isEmpty ? "" : " Spoken language hint: \(language)."
+            let vocabTrimmed = vocabularyPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let vocabNote = vocabTrimmed.isEmpty ? "" : " Domain vocabulary: \(vocabTrimmed)."
             let payload: [String: Any] = [
                 "contents": [[
                     "role": "user",
                     "parts": [
-                        ["text": "Transcribe this short macOS voice command verbatim. Output only the spoken words.\(langNote)"],
+                        ["text": "Transcribe this short macOS voice command verbatim. Output only the spoken words.\(langNote)\(vocabNote)"],
                         ["inline_data": ["mime_type": "audio/wav", "data": wavData.base64EncodedString()]]
                     ]
                 ]],
@@ -180,16 +217,41 @@ public enum LocalWhisperClient {
         }
     }
 
-    private static func buildMultipartAudio(wavData: Data, boundary: String, model: String?, language: String) -> Data {
+    public static func buildVocabularyPrompt(terms: [String], maxCharacters: Int = 500) -> String {
+        var result = ""
+        for term in terms {
+            let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let next = result.isEmpty ? trimmed : "\(result), \(trimmed)"
+            if next.count > maxCharacters { break }
+            result = next
+        }
+        return result
+    }
+
+    internal static func buildMultipartAudio(
+        wavData: Data,
+        boundary: String,
+        model: String?,
+        language: String,
+        prompt: String? = nil
+    ) -> Data {
         var body = Data()
         func addField(_ name: String, _ value: String) {
             body.append(Data("--\(boundary)\r\n".utf8))
             body.append(Data("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".utf8))
             body.append(Data("\(value)\r\n".utf8))
         }
-        if let model { addField("model", model) }
+        if let model {
+            let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedModel.isEmpty { addField("model", trimmedModel) }
+        }
         let lang = language.trimmingCharacters(in: .whitespacesAndNewlines)
         if !lang.isEmpty { addField("language", lang) }
+        if let prompt {
+            let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedPrompt.isEmpty { addField("prompt", trimmedPrompt) }
+        }
         addField("response_format", "json")
 
         body.append(Data("--\(boundary)\r\n".utf8))

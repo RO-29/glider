@@ -130,6 +130,7 @@ public enum DecisionBackend: String, Codable, CaseIterable, Sendable {
 }
 
 public enum SpeechBackend: String, Codable, CaseIterable, Sendable {
+    case parakeetLocal = "parakeet-local"
     case appleOnDevice
     case whisperLocal
     case openaiSTT
@@ -138,16 +139,21 @@ public enum SpeechBackend: String, Codable, CaseIterable, Sendable {
 
     public var displayName: String {
         switch self {
+        case .parakeetLocal: return "Parakeet TDT v3 (On-Device)"
         case .appleOnDevice: return "Apple On-Device Speech"
         case .whisperLocal: return "Local Whisper Server (127.0.0.1)"
         case .openaiSTT: return "OpenAI Transcribe"
         case .geminiSTT: return "Google Gemini Audio"
-        case .deepseekSTT: return "DeepSeek ASR"
+        case .deepseekSTT: return "DeepSeek ASR (Unsupported)"
         }
     }
 
+    public static var selectableCases: [SpeechBackend] {
+        [.parakeetLocal, .appleOnDevice, .whisperLocal, .openaiSTT, .geminiSTT]
+    }
+
     public var staysOnMac: Bool {
-        self == .appleOnDevice || self == .whisperLocal
+        self == .parakeetLocal || self == .appleOnDevice || self == .whisperLocal
     }
 }
 
@@ -827,7 +833,11 @@ public struct GliderConfig: Codable, Sendable, Equatable {
     public var showCursorOverlay: Bool
     public var strictOnDeviceSpeech: Bool
     public var speechBackend: SpeechBackend
+    public var speechBackendExplicitlyChosen: Bool
     public var whisperLocalURL: String
+    public var whisperLocalModel: String
+    public var openaiSTTModel: String
+    public var customVocabulary: [String]
     public var sttLanguage: String
     public var speakRepliesEnabled: Bool
     public var openaiTTSEnabled: Bool
@@ -879,8 +889,12 @@ public struct GliderConfig: Codable, Sendable, Equatable {
         soundCuesEnabled: Bool = true,
         showCursorOverlay: Bool = true,
         strictOnDeviceSpeech: Bool = true,
-        speechBackend: SpeechBackend = .appleOnDevice,
+        speechBackend: SpeechBackend = .parakeetLocal,
+        speechBackendExplicitlyChosen: Bool = false,
         whisperLocalURL: String = "http://127.0.0.1:8178/v1/audio/transcriptions",
+        whisperLocalModel: String = "parakeet-tdt-0.6b-v3",
+        openaiSTTModel: String = "gpt-4o-transcribe",
+        customVocabulary: [String] = [],
         sttLanguage: String = "",
         speakRepliesEnabled: Bool = false,
         openaiTTSEnabled: Bool = false,
@@ -928,7 +942,11 @@ public struct GliderConfig: Codable, Sendable, Equatable {
         self.showCursorOverlay = showCursorOverlay
         self.strictOnDeviceSpeech = strictOnDeviceSpeech
         self.speechBackend = speechBackend
+        self.speechBackendExplicitlyChosen = speechBackendExplicitlyChosen
         self.whisperLocalURL = whisperLocalURL
+        self.whisperLocalModel = whisperLocalModel
+        self.openaiSTTModel = openaiSTTModel
+        self.customVocabulary = customVocabulary
         self.sttLanguage = sttLanguage
         self.speakRepliesEnabled = speakRepliesEnabled
         self.openaiTTSEnabled = openaiTTSEnabled
@@ -985,7 +1003,11 @@ public struct GliderConfig: Codable, Sendable, Equatable {
         self.showCursorOverlay = try c.decodeIfPresent(Bool.self, forKey: .showCursorOverlay) ?? d.showCursorOverlay
         self.strictOnDeviceSpeech = try c.decodeIfPresent(Bool.self, forKey: .strictOnDeviceSpeech) ?? d.strictOnDeviceSpeech
         self.speechBackend = try c.decodeIfPresent(SpeechBackend.self, forKey: .speechBackend) ?? d.speechBackend
+        self.speechBackendExplicitlyChosen = try c.decodeIfPresent(Bool.self, forKey: .speechBackendExplicitlyChosen) ?? d.speechBackendExplicitlyChosen
         self.whisperLocalURL = try c.decodeIfPresent(String.self, forKey: .whisperLocalURL) ?? d.whisperLocalURL
+        self.whisperLocalModel = try c.decodeIfPresent(String.self, forKey: .whisperLocalModel) ?? d.whisperLocalModel
+        self.openaiSTTModel = try c.decodeIfPresent(String.self, forKey: .openaiSTTModel) ?? d.openaiSTTModel
+        self.customVocabulary = try c.decodeIfPresent([String].self, forKey: .customVocabulary) ?? d.customVocabulary
         self.sttLanguage = try c.decodeIfPresent(String.self, forKey: .sttLanguage) ?? d.sttLanguage
         self.speakRepliesEnabled = try c.decodeIfPresent(Bool.self, forKey: .speakRepliesEnabled) ?? d.speakRepliesEnabled
         self.openaiTTSEnabled = try c.decodeIfPresent(Bool.self, forKey: .openaiTTSEnabled) ?? d.openaiTTSEnabled
@@ -1022,12 +1044,23 @@ public struct GliderConfig: Codable, Sendable, Equatable {
         )
     }
 
+    /// Upgrade untouched v1.0.0 appleOnDevice defaults to parakeetLocal when local CoreML models exist.
+    public func migratedSpeechBackend(parakeetModelAvailable: Bool) -> GliderConfig {
+        var copy = self
+        if !copy.speechBackendExplicitlyChosen && copy.speechBackend == .appleOnDevice && parakeetModelAvailable {
+            copy.speechBackend = .parakeetLocal
+        } else if copy.speechBackend == .deepseekSTT {
+            copy.speechBackend = parakeetModelAvailable ? .parakeetLocal : .appleOnDevice
+        }
+        return copy
+    }
+
     public static func load() -> GliderConfig {
         guard let data = UserDefaults.standard.data(forKey: defaultsKey),
               let cfg = try? JSONDecoder().decode(GliderConfig.self, from: data) else {
             return GliderConfig()
         }
-        return cfg
+        return cfg.migratedSpeechBackend(parakeetModelAvailable: ParakeetEngine.hasLocalParakeetModel())
     }
 
     public func save() {

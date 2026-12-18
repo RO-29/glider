@@ -37,6 +37,12 @@ chmod +x "$APP_DIR/Contents/MacOS/Glider"
 if [[ -f "$ROOT/Resources/AppIcon.icns" ]]; then
   cp "$ROOT/Resources/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
 fi
+shopt -s nullglob
+for bundle in "$BIN_DIR"/*.bundle; do
+  cp -R "$bundle" "$APP_DIR/Contents/Resources/"
+  ln -s "Contents/Resources/$(basename "$bundle")" "$APP_DIR/$(basename "$bundle")"
+done
+shopt -u nullglob
 
 # Local development builds default to ad-hoc signing (-). Set SIGN_IDENTITY and SIGN_TIMESTAMP=1 for distribution builds.
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
