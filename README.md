@@ -22,6 +22,7 @@ macOS 14+ · Swift 6.2 · On-Device CoreML Parakeet TDT v3 (`FluidAudio`) · MCP
 - **Hardened Voice Input and Echo Shield**: Hold Push-to-Talk (`Ctrl+Space`, or `Ctrl+Shift+Space` automatically when multiple keyboard input sources are active) or toggle continuous Voice Mode. Runs native on-device Parakeet TDT v3 CoreML with Silero VAD (`FluidAudio`), macOS 26 `DictationTranscriber` (`SpeechAnalyzer`), `CustomWords` vocabulary correction, strict loopback Local Whisper (`127.0.0.1` / `::1` only), and optional hosted STT (`gpt-4o-transcribe`, Gemini Audio) or spoken TTS replies. CoreAudio `CATapDescription` (excluding Glider's own process) and `vDSP` correlation suppress speaker bleed during video calls and media playback, with fuzzy `"Glider"` wake-word recovery when wake-word mode is enabled.
 - **Privacy Shield and Private Single-App Mode**: Excludes password vaults at ScreenCaptureKit capture time, masks API keys, JWTs, PEM blocks, credit cards (Luhn), and secure password fields before JPEG encoding, and supports Private Single-App Mode (captures and targets one chosen app only, with zero fallback to the full display). Explicit egress disclosure shows what leaves the Mac before any external call runs.
 - **OS SafetyGate and Hardware Takeover**: Hard-blocks protected system dialogs, vaults, secure input fields, Lock Screen (`Ctrl+Cmd+Q`), Log Out (`Shift+Cmd+Q`), Force Quit (`Opt+Cmd+Esc`), obfuscated shell commands, and invalid `mailto:` links. Always asks before `Cmd+Q` or `Cmd+W`. A listen-only `CGEventTap` detects mouse or keyboard takeover (with Standard and Assistive tremor-tolerant thresholds) and releases all held keys and buttons on stop.
+- **Native Glass HUD, Ghost Cursor, and Screen-Pen**: A single non-activating glass bottom pill combines live voice transcripts, unified typing, type-over from finished states, `Cmd+V` image paste, and an anchored grow-upward activity and reply card with redacted vision thumbnails, collapsible step timelines, and blocker recovery cards. An action-aware swooping ghost cursor shows concise safe labels (never typed text), curved ink annotations draw in smoothly, synthesized harmonic PCM chimes play without triggering the microphone, and Screen-Pen mode lets you circle any screen region onto a Privacy Shield-redacted frame before sending it to the active model or Live session.
 - **Thirteen MCP Tools + Loopback HTTP MCP**: Connect Claude Code or any MCP client over stdio (`Glider --mcp`) or authenticated loopback HTTP (`Glider --mcp-http 127.0.0.1:8766` with `GLIDER_MCP_TOKEN`).
 
 ---
@@ -130,10 +131,11 @@ Register the `glider` MCP server and install the Claude Code skill in one comman
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+Space` (or `Ctrl+Shift+Space` with multiple input sources) | Hold for Push-to-Talk (customizable in Settings) |
-| `Ctrl+Option+T` | Open Text Mode (Command Bar) |
+| `Ctrl+Space` (or `Ctrl+Shift+Space` with multiple input sources) | Tap (< 0.35 s) to type in the unified bottom pill; hold (>= 0.35 s) for Push-to-Talk (customizable in Settings) |
+| `Ctrl+Option+T` | Toggle unified bottom pill text input |
 | `Ctrl+Option+V` | Toggle continuous Voice Mode |
-| `Esc` once (when idle) | Clear on-screen annotations |
+| `Cmd+V` (inside text pill) | Paste a clipboard image into the current prompt |
+| `Esc` once (when idle) | Clear on-screen annotations or cancel Screen-Pen mode |
 | `Esc` twice (within 1.0 s) | Emergency Stop |
 | `Option+Esc` | Emergency Stop |
 

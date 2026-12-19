@@ -99,8 +99,8 @@ flowchart LR
 | Grounding & motor | `Sources/GliderCore/Motor/{ElementResolver,BatchExecutor,InputDriver,SystemActions,ActionJournal}.swift` | 3-tier grounding, 4 execution modes, tracked held keys/buttons, localized app launch, undo journal |
 | Hardware guard | `Sources/GliderCore/Motor/HardwareGuard.swift` | Listen-only `CGEventTap`, Push-to-Talk hold, single-`Esc` clear, `Esc x2` / `Opt+Esc` stop, Assistive tolerance |
 | Privacy & SafetyGate | `Sources/GliderCore/Security/{PrivacyShield,SafetyGate,KeychainStore}.swift` | Secret redaction and scrubbing, hard-blocks, always-ask `Cmd+Q`/`W`, `mailto:` checks, Keychain slots |
-| Voice & audio | `Sources/GliderCore/Audio/{VoiceEngine,ParakeetEngine,CustomWords,LocalWhisperClient,SpeakerEchoGuard,SpeechSynthesizer,SoundFeedback}.swift` | On-device Parakeet TDT v3 + Silero VAD (`FluidAudio`), macOS 26 `DictationTranscriber`, `CustomWords`, PTT finalization, strict loopback Whisper, own-PID-excluded `CATapDescription` echo gate, optional TTS |
-| HUD & UI | `Sources/GliderCore/UI/{OverlayCanvas,StatusPill,PopoverView,OnboardingView,SettingsView,ShortcutRecorderView,CommandBar}.swift` | Rich annotations, password-field skip, mode badges, 3-step onboarding, 5-tab settings |
+| Voice & audio | `Sources/GliderCore/Audio/{VoiceEngine,ParakeetEngine,CustomWords,LocalWhisperClient,SpeakerEchoGuard,SpeechSynthesizer,SoundFeedback}.swift` | On-device Parakeet TDT v3 + Silero VAD (`FluidAudio`), macOS 26 `DictationTranscriber`, `CustomWords`, PTT finalization, strict loopback Whisper, own-PID-excluded `CATapDescription` echo gate, synthesized harmonic PCM cues with mic suppression, optional TTS |
+| HUD & UI | `Sources/GliderCore/UI/{GliderGlassSurface,OverlayGeometry,OverlayCanvas,ScreenPenOverlay,StatusPill,PopoverView,OnboardingView,SettingsView,ShortcutRecorderView,CommandBar}.swift` | Adaptive Liquid Glass / vibrancy surfaces, unified non-activating text/voice bottom pill with type-over and `Cmd+V` image paste, anchored grow-upward step/reply and blocker cards, swooping action-aware ghost cursor, animated curved ink overlays, interactive Screen-Pen capture over redacted frames, inline model test, and 3-step onboarding with live zero-permission preview |
 
 ---
 
@@ -173,3 +173,14 @@ During SSE streaming, `StreamLineBuffer` emits complete lines immediately and dr
 6. `feedbackMs`: HUD overlay and status feedback update
 
 Run `Glider --replay` to inspect per-step timings with `p50` and `p95` summaries. No telemetry leaves the Mac.
+
+---
+
+## 6. Adaptive Glass HUD, Ghost Cursor, and Screen-Pen
+
+- **Zero idle windows**: All floating panels (`StatusPill`, `ReplyPanelController`, `OverlayCanvas`, `AgentCursorOverlayController`, and `ScreenPenOverlayController`) close and order out when idle. Active pill, reply, blocker, and confirmation bounds stay registered with `HardwareGuard.setProtectedOverlayFrame` so clicking Glider controls never triggers false human takeover.
+- **Unified non-activating bottom pill**: `StatusPill` uses a non-activating keyable `NSPanel` (`becomesKeyOnlyIfNeeded = true`) that accepts typing, type-over from finished states, and `Cmd+V` image paste without calling `NSApp.activate`. A tap (< 0.35 s) on the primary shortcut focuses typing; holding (>= 0.35 s) runs Push-to-Talk.
+- **Anchored step, reply, and blocker cards**: `ReplyPanelController` anchors directly above the bottom pill, shows a `PrivacyShield`-redacted thumbnail when vision ran, displays a collapsible live step checklist from `BatchExecutor`, and renders one-click recovery actions when a blocker occurs. During active Voice Mode with silent speakers, `SafetyGate.evaluateGuardedVoiceDecision` accepts exact short spoken confirmation (`"yes"` / `"approve"` or `"no"` / `"deny"` / `"cancel"`) only after a 0.60 s debounce while keeping `Deny` (`Esc`) as the default.
+- **Action-aware swooping ghost cursor and curved ink**: `AgentCursorOverlayController` animates smooth cubic-eased curved swoops (disabled under Reduce Motion), displays edge-flipping sanitized action chips (`"Typing"` only for text input, never typed characters), draws a 55% opacity dashed ghost cursor in `Background` mode, and highlights target rects before clicks. `OverlayCanvas` draws curved Bezier arrows and midpoint-smoothed freehand ink with dual contrast shadows.
+- **Synthesized harmonic audio cues**: `SoundFeedback` synthesizes harmonic PCM chimes in memory through `AVAudioEngine` and calls `VoiceEngine.suppressMicForCue` before playback so cues never trigger VAD or false transcripts.
+- **Screen-Pen mode**: Selecting the `Pen` button opens an interactive crosshair overlay on demand. Confirming hides the pen window, captures through `ScreenStream` and `PrivacyShield` redaction (preserving vault exclusions, Private Single-App Mode, and OCR secret masking), composites the drawn strokes onto the redacted JPEG, and attaches the result to the pill or active `LiveSessionManager`.

@@ -28,23 +28,32 @@ public struct SettingsView: View {
     @State private var newNoteApp: String = ""
     @State private var newNoteText: String = ""
     @State private var notesRevision: Int = 0
+    @State private var isTestingModel: Bool = false
+    @State private var modelTestResult: (ok: Bool, message: String)? = nil
+    @State private var armedClearTarget: String? = nil
+    @State private var clearArmTask: Task<Void, Never>? = nil
 
     public init(state: RuntimeState = .shared) {
         self.state = state
     }
 
     public var body: some View {
-        TabView {
+        TabView(selection: $state.selectedSettingsTab) {
             controlTab
                 .tabItem { Label("Control", systemImage: "cursorarrow.motionlines") }
+                .tag("control")
             modelsTab
                 .tabItem { Label("Models & Live", systemImage: "cpu") }
+                .tag("models")
             voiceTab
                 .tabItem { Label("Voice", systemImage: "waveform") }
+                .tag("voice")
             privacyTab
                 .tabItem { Label("Privacy & Notes", systemImage: "shield.lefthalf.filled") }
+                .tag("privacy")
             diagnosticsTab
                 .tabItem { Label("Diagnostics", systemImage: "list.bullet.rectangle") }
+                .tag("diagnostics")
         }
         .frame(width: 650, height: 550)
         .padding(12)
@@ -52,14 +61,19 @@ public struct SettingsView: View {
             AppController.shared.refreshPermissions()
             loadAllKeychainStatus()
         }
+        .onDisappear {
+            clearArmTask?.cancel()
+            armedClearTarget = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             AppController.shared.refreshPermissions()
         }
     }
 
     private var controlTab: some View {
-        Form {
-            Section("Execution Mode & Pointer Control") {
+        let permsOK = state.permissions.accessibility && state.permissions.eventTapActive && state.permissions.screenRecording
+        return Form {
+            Section {
                 Picker("Default Mode", selection: $state.config.executionMode) {
                     ForEach(ExecutionMode.allCases, id: \.self) { m in
                         Text(m.displayName).tag(m)
@@ -82,10 +96,12 @@ public struct SettingsView: View {
                 }
                 Toggle("Show animated agent cursor & click ripples", isOn: $state.config.showCursorOverlay)
                 Toggle("Subtle sound cues", isOn: $state.config.soundCuesEnabled)
+            } header: {
+                sectionHeader("Execution Mode & Pointer Control", badge: state.config.executionMode.displayName, tint: .blue)
             }
 
             Section("Shortcuts") {
-                LabeledContent("Hold to Talk (Push-to-Talk)") {
+                LabeledContent("Primary Shortcut (Tap to Type / Hold to Talk)") {
                     ShortcutRecorderView(
                         keyCode: $state.config.pushToTalkKeyCode,
                         carbonModifiers: $state.config.pushToTalkModifiers
@@ -96,12 +112,12 @@ public struct SettingsView: View {
                         )
                     }
                 }
-                Text("Command Bar: ⌃⌥T · Hands-Free Voice: ⌃⌥V · Clear Drawings: Esc · Stop All: Esc×2 or ⌥Esc")
+                Text("Tap primary shortcut to type · Hold to talk · Text Pill: ⌃⌥T · Voice: ⌃⌥V · Clear: Esc · Stop All: Esc×2 or ⌥Esc")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("Permissions & Guard Health") {
+            Section {
                 permissionRow("Accessibility", granted: state.permissions.accessibility) {
                     _ = AccessibilityTree.shared.isTrusted(prompt: true)
                     openSystemPane("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
@@ -123,6 +139,8 @@ public struct SettingsView: View {
                     Spacer()
                     Button("Run Onboarding Preview") { AppController.shared.openOnboardingWindow() }
                 }
+            } header: {
+                sectionHeader("Permissions & Guard Health", badge: permsOK ? "Permissions OK" : "Action Needed", tint: permsOK ? .green : .orange)
             }
         }
         .formStyle(.grouped)
@@ -130,13 +148,18 @@ public struct SettingsView: View {
 
     private var modelsTab: some View {
         let egress = EgressDisclosure.describe(for: state.config, liveActive: state.isLiveModeActive)
+        let modelBadge = modelReadinessBadge()
         return Form {
-            Section("Primary Planner Model") {
+            Section {
                 Picker("Provider", selection: $state.config.brainMode) {
                     ForEach(BrainMode.allCases, id: \.self) { m in
                         Text(m.displayName).tag(m)
                     }
                 }
+                .onChange(of: state.config.brainMode) { _, _ in
+                    modelTestResult = nil
+                }
+
                 LabeledContent("Data Egress") {
                     Text(egress.menuBadgeText)
                         .font(.caption.bold())
@@ -190,12 +213,33 @@ public struct SettingsView: View {
                     keychainFieldRow(label: "Custom API Key (optional)", slot: .custom)
                 }
 
+                HStack(spacing: 10) {
+                    Button(isTestingModel ? "Testing..." : "Test Model") {
+                        runModelTest()
+                    }
+                    .disabled(isTestingModel)
+
+                    if isTestingModel {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else if let res = modelTestResult {
+                        Label(res.message, systemImage: res.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(res.ok ? .green : .red)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                }
+
                 if EgressDisclosure.requiresExternalConsent(for: state.config) {
                     Button("Accept Data Disclosure for \(state.config.brainMode.displayName)") {
                         state.config.consentedEgressSignature = egress.signature
+                        modelTestResult = nil
                     }
                     .buttonStyle(.borderedProminent)
                 }
+            } header: {
+                sectionHeader("Primary Planner Model", badge: modelBadge.label, tint: modelBadge.tint)
             }
 
             Section("Fast Decision Engine & Live Mode") {
@@ -253,6 +297,7 @@ public struct SettingsView: View {
 
     private var voiceTab: some View {
         let localPaths = ParakeetEngine.discoverLocalModels()
+        let speechBadge = speechSectionBadge(localPaths: localPaths)
         let speechBackendBinding = Binding<SpeechBackend>(
             get: {
                 SpeechBackend.selectableCases.contains(state.config.speechBackend)
@@ -274,7 +319,7 @@ public struct SettingsView: View {
             }
         )
         return Form {
-            Section("Speech Recognition") {
+            Section {
                 Picker("Speech Backend", selection: speechBackendBinding) {
                     ForEach(SpeechBackend.selectableCases, id: \.self) { sb in
                         Text(sb.displayName).tag(sb)
@@ -352,6 +397,8 @@ public struct SettingsView: View {
 
                 TextField("Spoken Language Code (blank = auto, e.g. en, es, fr, ja)", text: $state.config.sttLanguage)
                 Toggle("Require on-device speech recognition (blocks Live Mode & remote STT)", isOn: $state.config.strictOnDeviceSpeech)
+            } header: {
+                sectionHeader("Speech Recognition", badge: speechBadge.label, tint: speechBadge.tint)
             }
 
             Section("Custom Vocabulary (Applied Across All Backends)") {
@@ -395,33 +442,13 @@ public struct SettingsView: View {
         .formStyle(.grouped)
     }
 
-    private func parakeetIndicatorColor(localPaths: ParakeetModelPaths) -> Color {
-        switch state.parakeetState {
-        case .ready: return .green
-        case .loading, .downloading: return .blue
-        case .failed: return .red
-        case .idle: return localPaths.parakeetDir != nil ? .green : .orange
-        }
-    }
-
-    private func parakeetStatusSummary(localPaths: ParakeetModelPaths) -> String {
-        switch state.parakeetState {
-        case .idle:
-            if let source = localPaths.parakeetSourceLabel {
-                let vadNote = localPaths.vadModelURL != nil ? "Silero VAD found" : "energy VAD"
-                return "Local CoreML found (\(source), \(vadNote))"
-            }
-            return "Not downloaded"
-        default:
-            return state.parakeetState.displayText
-        }
-    }
-
     private var privacyTab: some View {
         let _ = notesRevision
         let allNotes = AppNotesStore.shared.listAll()
+        let totalNotes = allNotes.values.reduce(0) { $0 + $1.count }
+        let notesBadge = totalNotes == 1 ? "1 App Note" : "\(totalNotes) App Notes"
         return Form {
-            Section("Local Privacy Shield & SafetyGate") {
+            Section {
                 Toggle("Mask secrets & password fields in screenshots and text", isOn: $state.config.privacyShieldEnabled)
                 Toggle("Confirm destructive, outbound, or privileged actions (Cmd+Q/W always ask)", isOn: $state.config.confirmDestructive)
                 VStack(alignment: .leading, spacing: 4) {
@@ -431,12 +458,22 @@ public struct SettingsView: View {
                         .font(.system(size: 12, design: .monospaced))
                         .frame(height: 54)
                 }
-                Button("Clear Session & Pending Approvals") {
+                twoClickClearButton(
+                    targetId: "session_approvals",
+                    idleLabel: "Clear Session & Pending Approvals",
+                    confirmLabel: "Confirm Clear?"
+                ) {
                     SafetyGate.shared.clearSessionApprovals()
                 }
+            } header: {
+                sectionHeader(
+                    "Local Privacy Shield & SafetyGate",
+                    badge: state.config.privacyShieldEnabled ? "Shield Active" : "Shield Off",
+                    tint: state.config.privacyShieldEnabled ? .green : .orange
+                )
             }
 
-            Section("Per-App Notes (injected only for the active app, max 5/app)") {
+            Section {
                 Toggle("Enable per-app guidance notes", isOn: $state.config.appNotesEnabled)
                 HStack(spacing: 6) {
                     TextField("App (e.g. Safari)", text: $newNoteApp)
@@ -459,11 +496,15 @@ public struct SettingsView: View {
                             HStack {
                                 Text(appKey).font(.caption.bold())
                                 Spacer()
-                                Button("Clear") {
+                                twoClickClearButton(
+                                    targetId: "app_note_\(appKey)",
+                                    idleLabel: "Clear",
+                                    confirmLabel: "Confirm Clear?",
+                                    mini: true
+                                ) {
                                     AppNotesStore.shared.clearNotes(app: appKey)
                                     notesRevision &+= 1
                                 }
-                                .controlSize(.mini)
                             }
                             ForEach(Array(items.enumerated()), id: \.offset) { idx, note in
                                 HStack {
@@ -479,6 +520,8 @@ public struct SettingsView: View {
                         }
                     }
                 }
+            } header: {
+                sectionHeader("Per-App Notes (injected only for active app, max 5/app)", badge: notesBadge, tint: .secondary)
             }
         }
         .formStyle(.grouped)
@@ -520,6 +563,133 @@ public struct SettingsView: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.08)))
         }
         .padding(8)
+    }
+
+    private func runModelTest() {
+        isTestingModel = true
+        modelTestResult = nil
+        let cfg = state.config
+        Task { @MainActor in
+            let res = await DirectModelClient.testModelConnection(config: cfg)
+            isTestingModel = false
+            modelTestResult = res
+        }
+    }
+
+    private func twoClickClearButton(
+        targetId: String,
+        idleLabel: String,
+        confirmLabel: String,
+        mini: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isArmed = (armedClearTarget == targetId)
+        return Button(isArmed ? confirmLabel : idleLabel) {
+            if isArmed {
+                clearArmTask?.cancel()
+                armedClearTarget = nil
+                action()
+            } else {
+                armedClearTarget = targetId
+                clearArmTask?.cancel()
+                clearArmTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    if armedClearTarget == targetId {
+                        armedClearTarget = nil
+                    }
+                }
+            }
+        }
+        .controlSize(mini ? .mini : .regular)
+        .foregroundStyle(isArmed ? .red : .primary)
+    }
+
+    private func sectionHeader(_ title: String, badge: String, tint: Color) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(badge)
+                .font(.caption2.bold())
+                .foregroundStyle(tint)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(tint.opacity(0.14)))
+        }
+    }
+
+    private func modelReadinessBadge() -> (label: String, tint: Color) {
+        if EgressDisclosure.requiresExternalConsent(for: state.config) {
+            return ("Consent Needed", .orange)
+        }
+        switch state.config.brainMode {
+        case .demo: return ("Offline Ready", .green)
+        case .claudeCode:
+            let found = ClaudeCodeRunner.resolveClaudeBinary(configuredPath: state.config.claudeCLIPath) != nil
+            return (found ? "CLI Ready" : "CLI Missing", found ? .green : .orange)
+        case .chatgptPlan:
+            let found = CodexPlanRunner.resolveCodexBinary(configuredPath: state.config.chatgptCLIPath) != nil
+            return (found ? "CLI Ready" : "CLI Missing", found ? .green : .orange)
+        case .anthropic:
+            return keySavedStatus[.anthropic] == true ? ("Key Saved", .green) : ("Key Missing", .orange)
+        case .openai:
+            return keySavedStatus[.openai] == true ? ("Key Saved", .green) : ("Key Missing", .orange)
+        case .gemini:
+            return keySavedStatus[.gemini] == true ? ("Key Saved", .green) : ("Key Missing", .orange)
+        case .openrouter:
+            return keySavedStatus[.openrouter] == true ? ("Key Saved", .green) : ("Key Missing", .orange)
+        case .deepseek:
+            return keySavedStatus[.deepseek] == true ? ("Key Saved", .green) : ("Key Missing", .orange)
+        case .ollama:
+            return ("Local Ollama", .green)
+        case .customOpenAI:
+            return ("Custom API", .blue)
+        }
+    }
+
+    private func speechSectionBadge(localPaths: ParakeetModelPaths) -> (label: String, tint: Color) {
+        switch state.config.speechBackend {
+        case .parakeetLocal:
+            if state.parakeetState.isReady || localPaths.parakeetDir != nil {
+                return ("Parakeet Ready", .green)
+            }
+            if case .downloading = state.parakeetState {
+                return ("Downloading", .blue)
+            }
+            return ("Model Needed", .orange)
+        case .appleOnDevice:
+            return ("Apple Speech", .green)
+        case .whisperLocal:
+            return ("Local Whisper", .green)
+        case .openaiSTT:
+            return ("OpenAI STT", .orange)
+        case .geminiSTT:
+            return ("Gemini STT", .orange)
+        case .deepseekSTT:
+            return ("Unsupported", .red)
+        }
+    }
+
+    private func parakeetIndicatorColor(localPaths: ParakeetModelPaths) -> Color {
+        switch state.parakeetState {
+        case .ready: return .green
+        case .loading, .downloading: return .blue
+        case .failed: return .red
+        case .idle: return localPaths.parakeetDir != nil ? .green : .orange
+        }
+    }
+
+    private func parakeetStatusSummary(localPaths: ParakeetModelPaths) -> String {
+        switch state.parakeetState {
+        case .idle:
+            if let source = localPaths.parakeetSourceLabel {
+                let vadNote = localPaths.vadModelURL != nil ? "Silero VAD found" : "energy VAD"
+                return "Local CoreML found (\(source), \(vadNote))"
+            }
+            return "Not downloaded"
+        default:
+            return state.parakeetState.displayText
+        }
     }
 
     private func keychainFieldRow(label: String, slot: SecretSlot) -> some View {

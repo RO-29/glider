@@ -150,6 +150,35 @@ public final class LiveSessionManager {
         RuntimeState.shared.log("LiveSessionManager stopped: \(reason)")
     }
 
+    /// Push an already-redacted Screen-Pen annotated frame into the active Live session.
+    public func sendAnnotatedFrame(jpegData: Data, caption: String? = nil) async {
+        guard isRunning else { return }
+        if let thumb = OverlayGeometry.makeThumbnailJPEG(from: jpegData) {
+            RuntimeState.shared.setRedactedThumbnail(thumb)
+        }
+        let cfg = RuntimeState.shared.config
+        if cfg.liveProvider == .demo {
+            RuntimeState.shared.showReply(
+                title: "Live Demo",
+                body: "Received circled screen region for inspection.",
+                autoHideSeconds: 4
+            )
+            return
+        }
+        guard let ws = webSocket else { return }
+        let b64 = jpegData.base64EncodedString()
+        let imgPayload: [String: Any] = cfg.liveProvider == .openaiRealtime
+            ? ["type": "input_image", "image": b64, "mime_type": "image/jpeg"]
+            : ["realtimeInput": ["mediaChunks": [["mimeType": "image/jpeg", "data": b64]]]]
+        if let data = try? JSONSerialization.data(withJSONObject: imgPayload),
+           let str = String(data: data, encoding: .utf8) {
+            try? await ws.send(.string(str))
+        }
+        if let caption, !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            await sendTypedPrompt(caption)
+        }
+    }
+
     /// Send a typed request with a fresh screenshot into an active Live session.
     public func sendTypedPrompt(_ text: String) async {
         guard isRunning else { return }

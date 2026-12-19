@@ -266,6 +266,7 @@ public final class VoiceEngine {
 
     private let speakerTapHolder = SpeakerTapHolder()
     private let speakerBleedGate = SpeakerBleedGate()
+    private let cueSuppressionWindow = CueSuppressionWindow()
     private var lastSpeakerSuppressedAt: Double = 0
 
     private var legacyRecognizer: SFSpeechRecognizer?
@@ -299,6 +300,11 @@ public final class VoiceEngine {
     private static let pttFinalizeTimeoutNs: UInt64 = 650_000_000
 
     private init() {}
+
+    // Mute incoming mic buffers briefly while Glider plays an audio cue so chimes never trigger VAD.
+    public func suppressMicForCue(duration: Double) {
+        cueSuppressionWindow.suppress(for: duration)
+    }
 
     /// Immediately cancel any pending Push-to-Talk startup, active recording, or in-flight transcription.
     public func cancelPushToTalk() {
@@ -402,7 +408,7 @@ public final class VoiceEngine {
             onBus: 0,
             bufferSize: 1024,
             format: nil,
-            block: Self.makePTTTap(resampler: resampler, store: pttCaptureStore)
+            block: Self.makePTTTap(resampler: resampler, store: pttCaptureStore, cueWindow: cueSuppressionWindow)
         )
 
         engine.prepare()
@@ -455,6 +461,7 @@ public final class VoiceEngine {
         pttAudioEngine = nil
         RuntimeState.shared.isMicListening = false
         RuntimeState.shared.audioLevel = 0
+        SoundFeedback.noteSpeechStopped()
         SoundFeedback.play(.stopListen)
 
         let (samples, peak) = pttCaptureStore.drain()
@@ -520,6 +527,7 @@ public final class VoiceEngine {
         speakerBleedGate.reset()
         RuntimeState.shared.isMicListening = false
         RuntimeState.shared.audioLevel = 0
+        SoundFeedback.noteSpeechStopped()
         SoundFeedback.play(.stopListen)
 
         if let finalizeHook = modernFinalizeHook {
@@ -902,9 +910,9 @@ public final class VoiceEngine {
         }
 
         latestTranscript = ""
-        RuntimeState.shared.liveTranscript = ""
+        RuntimeState.shared.clearLiveTranscript()
         RuntimeState.shared.isMicListening = true
-        if RuntimeState.shared.phase == .idle || RuntimeState.shared.phase == .userControl || RuntimeState.shared.phase == .error {
+        if RuntimeState.shared.phase == .idle || RuntimeState.shared.phase == .complete || RuntimeState.shared.phase == .userControl || RuntimeState.shared.phase == .error {
             RuntimeState.shared.phase = .listening
             RuntimeState.shared.statusText = "Starting mic..."
         }
@@ -972,6 +980,7 @@ public final class VoiceEngine {
             continuation: cont,
             speakerTap: speakerTapHolder,
             bleedGate: speakerBleedGate,
+            cueWindow: cueSuppressionWindow,
             ignoreSpeakerAudio: ignoreSpeaker,
             session: mySession
         )
@@ -981,7 +990,7 @@ public final class VoiceEngine {
             engine.prepare()
             try engine.start()
             self.audioEngine = engine
-            if RuntimeState.shared.phase == .listening || RuntimeState.shared.phase == .idle || RuntimeState.shared.phase == .userControl || RuntimeState.shared.phase == .error {
+            if RuntimeState.shared.phase == .listening || RuntimeState.shared.phase == .idle || RuntimeState.shared.phase == .complete || RuntimeState.shared.phase == .userControl || RuntimeState.shared.phase == .error {
                 RuntimeState.shared.phase = .listening
                 updateListeningStatusText()
             }
@@ -1060,6 +1069,10 @@ public final class VoiceEngine {
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
 
+        if handleGuardedVoiceConfirmationIfPending(cleaned) {
+            return
+        }
+
         if Self.isSpokenMuteTranscript(cleaned) {
             await disableVoiceMode(commitPending: false)
             return
@@ -1079,7 +1092,7 @@ public final class VoiceEngine {
         ) {
             let candidate = CustomWords.apply(cleaned, config: cfg)
             guard let wakeCmd = Self.extractWakeWordCommand(candidate) ?? Self.extractWakeWordCommand(cleaned) else {
-                RuntimeState.shared.liveTranscript = ""
+                RuntimeState.shared.clearLiveTranscript()
                 return
             }
             effectiveCommand = CustomWords.apply(wakeCmd, config: cfg)
@@ -1090,11 +1103,49 @@ public final class VoiceEngine {
         let finalCmd = effectiveCommand.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !finalCmd.isEmpty else { return }
         let capturedStopEpoch = HardwareGuard.shared.currentStopEpoch
-        RuntimeState.shared.liveTranscript = finalCmd
+        RuntimeState.shared.setLiveTranscript(committed: finalCmd, interim: "")
+        SoundFeedback.noteSpeechStopped()
         await stopListening(commitPending: false)
         guard HardwareGuard.shared.currentStopEpoch == capturedStopEpoch,
               !HardwareGuard.shared.isStopTriggered else { return }
         onCommandCommitted?(finalCmd)
+    }
+
+    private func handleGuardedVoiceConfirmationIfPending(_ transcript: String) -> Bool {
+        guard let pending = RuntimeState.shared.pendingConfirmation else { return false }
+        let snap = SystemAudioMonitor.shared.snapshot()
+        let speakerBusy = SpeechSynthesizer.shared.isSpeaking
+            || (RuntimeState.shared.config.ignoreSpeakerAudio && snap.hasActiveSpeakerPlayback)
+        let elapsed = Date().timeIntervalSince(pending.openedAt)
+        let decision = SafetyGate.evaluateGuardedVoiceDecision(
+            transcript: transcript,
+            voiceModeActive: RuntimeState.shared.isVoiceModeEnabled && !isPushToTalkHeld,
+            speakerAudioActive: speakerBusy,
+            promptElapsedSeconds: elapsed
+        )
+        switch decision {
+        case .approve:
+            latestTranscript = ""
+            RuntimeState.shared.clearLiveTranscript()
+            SafetyGate.shared.resolveInteractiveApproval(
+                requestId: pending.id,
+                approved: true,
+                rememberForSession: false
+            )
+            return true
+        case .deny:
+            latestTranscript = ""
+            RuntimeState.shared.clearLiveTranscript()
+            SafetyGate.shared.resolveInteractiveApproval(
+                requestId: pending.id,
+                approved: false,
+                rememberForSession: false,
+                bypassDebounce: true
+            )
+            return true
+        case .ignore:
+            return true
+        }
     }
 
     private func startAppleStreamingListening(session mySession: UInt64, speechAuthorized: Bool) async {
@@ -1167,6 +1218,7 @@ public final class VoiceEngine {
             legacyFeedBox: legacyFeedBox,
             speakerTap: speakerTapHolder,
             bleedGate: speakerBleedGate,
+            cueWindow: cueSuppressionWindow,
             ignoreSpeakerAudio: ignoreSpeaker,
             session: mySession
         )
@@ -1176,7 +1228,7 @@ public final class VoiceEngine {
             engine.prepare()
             try engine.start()
             self.audioEngine = engine
-            if RuntimeState.shared.phase == .listening || RuntimeState.shared.phase == .idle || RuntimeState.shared.phase == .userControl || RuntimeState.shared.phase == .error {
+            if RuntimeState.shared.phase == .listening || RuntimeState.shared.phase == .idle || RuntimeState.shared.phase == .complete || RuntimeState.shared.phase == .userControl || RuntimeState.shared.phase == .error {
                 RuntimeState.shared.phase = .listening
                 updateListeningStatusText()
             }
@@ -1215,7 +1267,7 @@ public final class VoiceEngine {
         // Snapshot and clear transcript BEFORE awaiting cleanup so a new session starting mid-await is never wiped.
         let pending = latestTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         latestTranscript = ""
-        RuntimeState.shared.liveTranscript = ""
+        RuntimeState.shared.clearLiveTranscript()
 
         audioEngine?.inputNode.removeTap(onBus: 0)
         audioEngine?.stop()
@@ -1459,7 +1511,13 @@ public final class VoiceEngine {
         updateListeningStatusText()
     }
 
-    private func handleTranscriptUpdate(_ raw: String, isFinal: Bool, session: UInt64) {
+    private func handleTranscriptUpdate(
+        _ raw: String,
+        isFinal: Bool,
+        session: UInt64,
+        committedPrefix: String? = nil,
+        interimSuffix: String? = nil
+    ) {
         guard session == sessionID && isListening else { return }
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else {
@@ -1467,16 +1525,21 @@ public final class VoiceEngine {
             return
         }
 
+        if !isPushToTalkHeld && handleGuardedVoiceConfirmationIfPending(cleaned) {
+            if isFinal { resolveLegacyFinalWaiter() }
+            return
+        }
+
         if !isPushToTalkHeld && Self.isSpokenMuteTranscript(cleaned) {
             latestTranscript = ""
-            RuntimeState.shared.liveTranscript = ""
+            RuntimeState.shared.clearLiveTranscript()
             Task { await disableVoiceMode(commitPending: false) }
             return
         }
 
         if !isPushToTalkHeld && Self.isSpokenStopTranscript(cleaned) {
             latestTranscript = ""
-            RuntimeState.shared.liveTranscript = ""
+            RuntimeState.shared.clearLiveTranscript()
             resetCurrentRecognizerSegment()
             onVoiceStopDetected?()
             return
@@ -1485,16 +1548,18 @@ public final class VoiceEngine {
         let cfg = RuntimeState.shared.config
         let snap = SystemAudioMonitor.shared.snapshot()
         let effectiveCommand: String
+        let usedWakeFilter: Bool
         if Self.requiresWakeWord(
             config: cfg,
             audioSnapshot: snap,
             speakerTapLive: speakerTapHolder.isLive,
             isPushToTalk: isPushToTalkHeld
         ) {
+            usedWakeFilter = true
             let candidate = CustomWords.apply(cleaned, config: cfg)
             guard let wakeCmd = Self.extractWakeWordCommand(candidate) ?? Self.extractWakeWordCommand(cleaned) else {
                 latestTranscript = ""
-                RuntimeState.shared.liveTranscript = ""
+                RuntimeState.shared.clearLiveTranscript()
                 silenceTimer?.cancel()
                 silenceTimer = nil
                 wakeDiscardTimer?.cancel()
@@ -1515,11 +1580,18 @@ public final class VoiceEngine {
             wakeDiscardTimer = nil
             effectiveCommand = wakeCmd
         } else {
+            usedWakeFilter = false
             effectiveCommand = cleaned
         }
 
         latestTranscript = effectiveCommand
-        RuntimeState.shared.liveTranscript = effectiveCommand
+        if !usedWakeFilter, let committedPrefix, let interimSuffix {
+            RuntimeState.shared.setLiveTranscript(committed: committedPrefix, interim: interimSuffix)
+        } else if isFinal {
+            RuntimeState.shared.setLiveTranscript(committed: effectiveCommand, interim: "")
+        } else {
+            RuntimeState.shared.setLiveTranscript(committed: "", interim: effectiveCommand)
+        }
         if isFinal {
             resolveLegacyFinalWaiter()
         }
@@ -1552,7 +1624,8 @@ public final class VoiceEngine {
             let cmd = self.latestTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cmd.isEmpty else { return }
             self.latestTranscript = ""
-            RuntimeState.shared.liveTranscript = ""
+            RuntimeState.shared.clearLiveTranscript()
+            SoundFeedback.noteSpeechStopped()
             let corrected = CustomWords.apply(cmd, config: RuntimeState.shared.config)
             await self.stopListening(commitPending: false)
             guard HardwareGuard.shared.currentStopEpoch == capturedStopEpoch,
@@ -1701,11 +1774,14 @@ public final class VoiceEngine {
                         }
                         let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !text.isEmpty else { continue }
-                        let full = segmentState.committed.isEmpty ? text : (segmentState.committed + " " + text)
+                        let priorCommitted = segmentState.committed
+                        let full = priorCommitted.isEmpty ? text : (priorCommitted + " " + text)
                         if result.isFinal {
                             segmentState.committed = full
+                            self.handleTranscriptUpdate(full, isFinal: true, session: session, committedPrefix: full, interimSuffix: "")
+                        } else {
+                            self.handleTranscriptUpdate(full, isFinal: false, session: session, committedPrefix: priorCommitted, interimSuffix: text)
                         }
-                        self.handleTranscriptUpdate(full, isFinal: result.isFinal, session: session)
                     }
                 } catch {
                     guard !Task.isCancelled, let self, self.sessionID == session, self.isListening else { return }
@@ -1834,10 +1910,15 @@ public final class VoiceEngine {
     // CoreAudio calls tap blocks on its realtime thread; keep creation nonisolated to avoid actor traps.
     private nonisolated static func makePTTTap(
         resampler: Float16kResampler,
-        store: PTTCaptureStore
+        store: PTTCaptureStore,
+        cueWindow: CueSuppressionWindow
     ) -> AVAudioNodeTapBlock {
         let meterThrottle = MeterThrottle()
         return { buffer, _ in
+            if cueWindow.isSuppressed() {
+                SpeakerBleedGate.silenceBuffer(buffer)
+                return
+            }
             guard let converted = resampler.convert(buffer) else { return }
             store.append(converted.samples, rms: converted.rms)
             let level = min(1.0, max(0.0, converted.rms * 9.0))
@@ -1852,6 +1933,7 @@ public final class VoiceEngine {
         continuation: AsyncStream<[Float]>.Continuation,
         speakerTap: SpeakerTapHolder,
         bleedGate: SpeakerBleedGate,
+        cueWindow: CueSuppressionWindow,
         ignoreSpeakerAudio: Bool,
         session: UInt64
     ) -> AVAudioNodeTapBlock {
@@ -1859,7 +1941,10 @@ public final class VoiceEngine {
         let suppressThrottle = SuppressNotifyThrottle()
         return { buffer, when in
             var suppressed = false
-            if ignoreSpeakerAudio {
+            if cueWindow.isSuppressed() {
+                SpeakerBleedGate.silenceBuffer(buffer)
+                suppressed = true
+            } else if ignoreSpeakerAudio {
                 let hostTime = when.isHostTimeValid
                     ? AVAudioTime.seconds(forHostTime: when.hostTime)
                     : ProcessInfo.processInfo.systemUptime
@@ -1902,6 +1987,7 @@ public final class VoiceEngine {
         legacyFeedBox: LegacyRequestBox,
         speakerTap: SpeakerTapHolder,
         bleedGate: SpeakerBleedGate,
+        cueWindow: CueSuppressionWindow,
         ignoreSpeakerAudio: Bool,
         session: UInt64
     ) -> AVAudioNodeTapBlock {
@@ -1909,7 +1995,10 @@ public final class VoiceEngine {
         let suppressThrottle = SuppressNotifyThrottle()
         return { buffer, when in
             var suppressed = false
-            if ignoreSpeakerAudio {
+            if cueWindow.isSuppressed() {
+                SpeakerBleedGate.silenceBuffer(buffer)
+                suppressed = true
+            } else if ignoreSpeakerAudio {
                 let hostTime = when.isHostTimeValid
                     ? AVAudioTime.seconds(forHostTime: when.hostTime)
                     : ProcessInfo.processInfo.systemUptime
@@ -2082,5 +2171,25 @@ private final class VoiceOnceBox: @unchecked Sendable {
             fired = true
             return true
         }
+    }
+}
+
+private final class CueSuppressionWindow: @unchecked Sendable {
+    private let lock = NSLock()
+    private var suppressUntil: CFAbsoluteTime = 0
+
+    func suppress(for duration: Double) {
+        guard duration > 0 else { return }
+        let deadline = CFAbsoluteTimeGetCurrent() + min(duration, 2.0)
+        lock.withLock {
+            if deadline > suppressUntil {
+                suppressUntil = deadline
+            }
+        }
+    }
+
+    func isSuppressed() -> Bool {
+        let now = CFAbsoluteTimeGetCurrent()
+        return lock.withLock { now < suppressUntil }
     }
 }

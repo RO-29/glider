@@ -3,6 +3,11 @@ import Carbon
 import CoreGraphics
 import Foundation
 
+public enum ShortcutPressKind: Sendable, Equatable {
+    case tap
+    case hold
+}
+
 /// Event tap + Carbon global hotkeys distinguishing synthetic agent input from real human takeover, with Push-to-Talk hold support.
 public final class HardwareGuard: @unchecked Sendable {
     public static let shared = HardwareGuard()
@@ -38,16 +43,20 @@ public final class HardwareGuard: @unchecked Sendable {
         var commandBarHotKeyOK = false
         var voiceHotKeyOK = false
 
-        // Push-to-Talk hold shortcut (default Ctrl+Space, or Ctrl+Shift+Space when multiple input sources exist).
+        // Primary shortcut supports tap-to-type (< 0.35 s) and hold-to-talk (>= 0.35 s).
         var pttKeyCode: UInt32 = 49
         var pttModifiers: UInt32 = UInt32(controlKey)
         var pttActive = false
+        var pttHoldDispatched = false
+        var pttDownTime: CFAbsoluteTime = 0
+        var pttPressGeneration: UInt64 = 0
 
         var onHumanTakeover: (@Sendable (String) -> Void)?
         var onEmergencyStop: (@Sendable (String) -> Void)?
         var onClearAnnotations: (@Sendable () -> Void)?
         var onToggleCommandBar: (@Sendable () -> Void)?
         var onToggleVoice: (@Sendable () -> Void)?
+        var onPrimaryShortcutTap: (@Sendable () -> Void)?
         var onPushToTalkDown: (@Sendable () -> Void)?
         var onPushToTalkUp: (@Sendable () -> Void)?
         var onHumanClick: (@Sendable (CGPoint) -> Void)?
@@ -87,6 +96,11 @@ public final class HardwareGuard: @unchecked Sendable {
         set { lock.withLock { state.onToggleVoice = newValue } }
     }
 
+    public var onPrimaryShortcutTap: (@Sendable () -> Void)? {
+        get { lock.withLock { state.onPrimaryShortcutTap } }
+        set { lock.withLock { state.onPrimaryShortcutTap = newValue } }
+    }
+
     public var onPushToTalkDown: (@Sendable () -> Void)? {
         get { lock.withLock { state.onPushToTalkDown } }
         set { lock.withLock { state.onPushToTalkDown = newValue } }
@@ -95,6 +109,10 @@ public final class HardwareGuard: @unchecked Sendable {
     public var onPushToTalkUp: (@Sendable () -> Void)? {
         get { lock.withLock { state.onPushToTalkUp } }
         set { lock.withLock { state.onPushToTalkUp = newValue } }
+    }
+
+    public static func classifyShortcutPress(holdDuration: Double, threshold: Double = 0.35) -> ShortcutPressKind {
+        holdDuration >= threshold ? .hold : .tap
     }
 
     public var onHumanClick: (@Sendable (CGPoint) -> Void)? {
@@ -129,14 +147,7 @@ public final class HardwareGuard: @unchecked Sendable {
         if (mods & UInt32(optionKey)) != 0 { parts.append("Opt") }
         if (mods & UInt32(shiftKey)) != 0 { parts.append("Shift") }
         if (mods & UInt32(cmdKey)) != 0 { parts.append("Cmd") }
-        let keyLabel: String = switch Int(kc) {
-        case kVK_Space: "Space"
-        case kVK_ANSI_G: "G"
-        case kVK_ANSI_V: "V"
-        case kVK_ANSI_T: "T"
-        default: "Key(\(kc))"
-        }
-        parts.append(keyLabel)
+        parts.append(ShortcutRecorderView.keyLabel(for: kc))
         return parts.joined(separator: "+")
     }
 
@@ -534,20 +545,24 @@ public final class HardwareGuard: @unchecked Sendable {
         if type == .keyUp || type == .flagsChanged {
             let keyCode = UInt32(event.getIntegerValueField(.keyboardEventKeycode))
             let flags = event.flags
-            let shouldReleasePTT: Bool = lock.withLock {
-                guard state.pttActive else { return false }
-                if type == .keyUp && keyCode == state.pttKeyCode {
-                    state.pttActive = false
-                    return true
-                }
-                if type == .flagsChanged && !Self.matchesCarbonModifiers(flags, carbonMask: state.pttModifiers) {
-                    state.pttActive = false
-                    return true
-                }
-                return false
+            let releaseAction: (triggered: Bool, wasHold: Bool, elapsed: Double) = lock.withLock {
+                guard state.pttActive else { return (false, false, 0) }
+                let matchesRelease = (type == .keyUp && keyCode == state.pttKeyCode)
+                    || (type == .flagsChanged && !Self.matchesCarbonModifiers(flags, carbonMask: state.pttModifiers))
+                guard matchesRelease else { return (false, false, 0) }
+                let wasHold = state.pttHoldDispatched
+                let elapsed = max(0, now - state.pttDownTime)
+                state.pttActive = false
+                state.pttHoldDispatched = false
+                state.pttPressGeneration &+= 1
+                return (true, wasHold, elapsed)
             }
-            if shouldReleasePTT {
-                onPushToTalkUp?()
+            if releaseAction.triggered {
+                if releaseAction.wasHold {
+                    onPushToTalkUp?()
+                } else if Self.classifyShortcutPress(holdDuration: releaseAction.elapsed) == .tap {
+                    onPrimaryShortcutTap?()
+                }
             }
             return
         }
@@ -557,19 +572,34 @@ public final class HardwareGuard: @unchecked Sendable {
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
             let flags = event.flags
 
-            // Push-to-Talk hold shortcut starts recording on initial keyDown.
+            // Primary shortcut: tap (< 0.35 s) opens text pill; hold (>= 0.35 s) starts Push-to-Talk.
             if !isRepeat {
-                let pttTriggered: Bool = lock.withLock {
+                let pressGen: UInt64? = lock.withLock {
                     guard UInt32(keyCode) == state.pttKeyCode,
                           Self.matchesCarbonModifiers(flags, carbonMask: state.pttModifiers),
                           !state.pttActive else {
-                        return false
+                        return nil
                     }
                     state.pttActive = true
-                    return true
+                    state.pttHoldDispatched = false
+                    state.pttDownTime = now
+                    state.pttPressGeneration &+= 1
+                    return state.pttPressGeneration
                 }
-                if pttTriggered {
-                    onPushToTalkDown?()
+                if let gen = pressGen {
+                    DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                        guard let self else { return }
+                        let cb: (@Sendable () -> Void)? = self.lock.withLock {
+                            guard self.state.pttActive,
+                                  self.state.pttPressGeneration == gen,
+                                  !self.state.pttHoldDispatched else {
+                                return nil
+                            }
+                            self.state.pttHoldDispatched = true
+                            return self.state.onPushToTalkDown
+                        }
+                        cb?()
+                    }
                     return
                 }
             }

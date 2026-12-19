@@ -224,8 +224,242 @@ public enum HUDPhase: String, Sendable, Equatable {
     case thinking
     case acting
     case confirming
+    case complete
     case userControl
     case error
+}
+
+public enum AgentCursorAction: Sendable, Equatable {
+    case idle
+    case move
+    case click(label: String?)
+    case doubleClick(label: String?)
+    case rightClick(label: String?)
+    case type
+    case key(shortcut: String)
+    case scroll(direction: String)
+    case drag
+}
+
+public struct AgentCursorChipPlacement: Sendable, Equatable {
+    public let offset: CGPoint
+    public let flippedLeft: Bool
+    public let flippedAbove: Bool
+
+    public init(offset: CGPoint, flippedLeft: Bool, flippedAbove: Bool) {
+        self.offset = offset
+        self.flippedLeft = flippedLeft
+        self.flippedAbove = flippedAbove
+    }
+}
+
+public enum AgentCursorState {
+    // Produce a short safe action chip label; typed text is never included.
+    public static func sanitizedChipLabel(for action: AgentCursorAction) -> String? {
+        switch action {
+        case .idle, .move:
+            return nil
+        case .click(let label):
+            if let clean = cleanShortTarget(label) { return "Clicking \(clean)" }
+            return "Clicking"
+        case .doubleClick(let label):
+            if let clean = cleanShortTarget(label) { return "Double-clicking \(clean)" }
+            return "Double-clicking"
+        case .rightClick(let label):
+            if let clean = cleanShortTarget(label) { return "Right-clicking \(clean)" }
+            return "Right-clicking"
+        case .type:
+            return "Typing"
+        case .key(let shortcut):
+            let formatted = formatShortcutForChip(shortcut)
+            return formatted.isEmpty ? "Pressing key" : "Pressing \(formatted)"
+        case .scroll(let direction):
+            let dir = direction.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            switch dir {
+            case "up", "down", "left", "right":
+                return "Scrolling \(dir)"
+            default:
+                return "Scrolling"
+            }
+        case .drag:
+            return "Dragging"
+        }
+    }
+
+    public static func chipPlacement(
+        cursorPoint: CGPoint,
+        chipSize: CGSize,
+        screenBounds: CGRect,
+        gap: CGFloat = 14
+    ) -> AgentCursorChipPlacement {
+        let rightEdge = cursorPoint.x + gap + chipSize.width
+        let flippedLeft = rightEdge > screenBounds.maxX - 12
+        let bottomEdge = cursorPoint.y + gap + chipSize.height
+        let flippedAbove = bottomEdge > screenBounds.maxY - 12
+        let dx: CGFloat = flippedLeft ? -(gap + chipSize.width) : gap
+        let dy: CGFloat = flippedAbove ? -(gap + chipSize.height) : gap
+        return AgentCursorChipPlacement(
+            offset: CGPoint(x: dx, y: dy),
+            flippedLeft: flippedLeft,
+            flippedAbove: flippedAbove
+        )
+    }
+
+    private static func cleanShortTarget(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let singleLine = raw
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !singleLine.isEmpty, !PrivacyShield.containsSecret(singleLine) else { return nil }
+        let redacted = PrivacyShield.redactText(singleLine)
+        if redacted.contains("[REDACTED") { return nil }
+        return redacted.count > 22 ? String(redacted.prefix(21)) + "..." : redacted
+    }
+
+    private static func formatShortcutForChip(_ raw: String) -> String {
+        let tokens = raw
+            .split(whereSeparator: { $0 == "+" || $0 == " " })
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else { return "" }
+        var out = ""
+        for tok in tokens {
+            switch tok {
+            case "cmd", "command", "meta", "super": out += "⌘"
+            case "ctrl", "control": out += "⌃"
+            case "opt", "option", "alt": out += "⌥"
+            case "shift": out += "⇧"
+            case "return", "enter": out += "↩"
+            case "escape", "esc": out += "⎋"
+            case "tab": out += "⇥"
+            case "space": out += "Space"
+            case "delete", "backspace": out += "⌫"
+            default: out += tok.count == 1 ? tok.uppercased() : tok.capitalized
+            }
+        }
+        return out
+    }
+}
+
+public enum StepTimelineStatus: String, Sendable, Equatable {
+    case pending
+    case running
+    case done
+    case failed
+}
+
+public struct StepTimelineItem: Sendable, Equatable, Identifiable {
+    public let id: String
+    public var label: String
+    public var status: StepTimelineStatus
+    public var durationMs: Int?
+
+    public init(
+        id: String = UUID().uuidString,
+        label: String,
+        status: StepTimelineStatus = .pending,
+        durationMs: Int? = nil
+    ) {
+        self.id = id
+        self.label = label
+        self.status = status
+        self.durationMs = durationMs
+    }
+}
+
+public enum BlockerRecoveryAction: Sendable, Equatable, Identifiable {
+    case retry
+    case switchToGuide
+    case openSettings(tab: String)
+    case openSystemPrivacy(pane: String)
+    case cancel
+
+    public var id: String {
+        switch self {
+        case .retry: return "retry"
+        case .switchToGuide: return "switch_to_guide"
+        case .openSettings(let tab): return "open_settings_\(tab)"
+        case .openSystemPrivacy(let pane): return "open_privacy_\(pane)"
+        case .cancel: return "cancel"
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .retry: return "Retry"
+        case .switchToGuide: return "Switch to Guide"
+        case .openSettings: return "Open Settings"
+        case .openSystemPrivacy: return "Open Privacy"
+        case .cancel: return "Dismiss"
+        }
+    }
+}
+
+public struct BlockerCardState: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let title: String
+    public let reason: String
+    public let actions: [BlockerRecoveryAction]
+    public let failedPrompt: String?
+
+    public init(
+        id: String = UUID().uuidString,
+        title: String,
+        reason: String,
+        actions: [BlockerRecoveryAction],
+        failedPrompt: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.reason = reason
+        self.actions = actions
+        self.failedPrompt = failedPrompt
+    }
+}
+
+public struct AttachedImageDraft: Sendable, Equatable {
+    public let id: String
+    public let jpegData: Data
+    public let label: String
+    public let pixelWidth: Int
+    public let pixelHeight: Int
+    public let isScreenPen: Bool
+
+    public init(
+        id: String = UUID().uuidString,
+        jpegData: Data,
+        label: String,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        isScreenPen: Bool = false
+    ) {
+        self.id = id
+        self.jpegData = jpegData
+        self.label = label
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.isScreenPen = isScreenPen
+    }
+}
+
+public struct ScreenPenStroke: Sendable, Equatable, Identifiable {
+    public let id: String
+    public var points: [CGPoint]
+    public let colorHex: String
+    public let lineWidth: CGFloat
+
+    public init(
+        id: String = UUID().uuidString,
+        points: [CGPoint],
+        colorHex: String = "#38BDF8",
+        lineWidth: CGFloat = 4.0
+    ) {
+        self.id = id
+        self.points = points
+        self.colorHex = colorHex
+        self.lineWidth = lineWidth
+    }
 }
 
 public enum WindowTile: String, Codable, CaseIterable, Sendable {

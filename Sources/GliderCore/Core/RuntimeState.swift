@@ -15,16 +15,35 @@ public final class RuntimeState: ObservableObject {
     @Published public var parakeetModelPath: String = ""
     @Published public var statusText: String = "Ready"
     @Published public var liveTranscript: String = ""
+    @Published public var committedTranscript: String = ""
+    @Published public var interimTranscript: String = ""
+    @Published public var lastCommandDurationSeconds: Double?
     @Published public var audioLevel: Double = 0
     @Published public var stepIndex: Int = 0
     @Published public var totalSteps: Int = 0
     @Published public var currentStepLabel: String = ""
     @Published public var cursorPoint: CGPoint = .zero
     @Published public var cursorVisible: Bool = false
+    @Published public var cursorAction: AgentCursorAction = .idle
+    @Published public var cursorIsBackgroundGhost: Bool = false
+    @Published public var cursorTargetRect: CGRect?
+    @Published public var cursorDragTrail: [CGPoint] = []
     @Published public var clickPulseId: Int = 0
     @Published public var annotations: [OverlayAnnotation] = []
     @Published public var guideSteps: [GuideStep] = []
     @Published public var guideIndex: Int = 0
+    @Published public var lastUserPrompt: String = ""
+    @Published public var lastRedactedThumbnailJPEG: Data?
+    @Published public var stepTimeline: [StepTimelineItem] = []
+    @Published public var stepTimelineStartedAt: Date?
+    @Published public var stepTimelineFinishedAt: Date?
+    @Published public var isStreamingReply: Bool = false
+    @Published public var blockerCard: BlockerCardState?
+    @Published public var isPillInputActive: Bool = false
+    @Published public var pillDraftText: String = ""
+    @Published public var attachedImage: AttachedImageDraft?
+    @Published public var isScreenPenActive: Bool = false
+    @Published public var selectedSettingsTab: String = "control"
     @Published public var replyTitle: String = ""
     @Published public var replyBody: String = ""
     @Published public var replyAccentHex: String = "#38BDF8"
@@ -60,6 +79,8 @@ public final class RuntimeState: ObservableObject {
     private var replyHideTask: Task<Void, Never>?
     private var userControlResetTask: Task<Void, Never>?
     private var cursorHideTask: Task<Void, Never>?
+    private var targetRectClearTask: Task<Void, Never>?
+    private var completeResetTask: Task<Void, Never>?
     private var lastClickPulseTime: CFAbsoluteTime = 0
 
     public var activeGuideStep: GuideStep? {
@@ -200,9 +221,146 @@ public final class RuntimeState: ObservableObject {
         replyTitle = ""
         replyBody = ""
         replyIsError = false
+        isStreamingReply = false
     }
 
-    public func moveOverlayCursor(to point: CGPoint, clicked: Bool = false, allowPostClickGrace: Bool = false) {
+    public func setLiveTranscript(committed: String, interim: String) {
+        committedTranscript = committed
+        interimTranscript = interim
+        let parts = [committed, interim]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        liveTranscript = parts.joined(separator: " ")
+    }
+
+    public func clearLiveTranscript() {
+        committedTranscript = ""
+        interimTranscript = ""
+        liveTranscript = ""
+    }
+
+    public func markCommandCompleted(durationSeconds: Double, status: String = "Done") {
+        completeResetTask?.cancel()
+        lastCommandDurationSeconds = max(0, durationSeconds)
+        statusText = status
+        if !isMicListening && pendingConfirmation == nil && !isHumanPaused {
+            phase = .complete
+            completeResetTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 3_500_000_000)
+                guard !Task.isCancelled, let self, self.phase == .complete else { return }
+                self.phase = self.isMicListening ? .listening : .idle
+                self.statusText = self.isMicListening ? "Listening..." : "Ready"
+                self.lastCommandDurationSeconds = nil
+            }
+        }
+    }
+
+    public func setRedactedThumbnail(_ jpegData: Data?) {
+        lastRedactedThumbnailJPEG = jpegData
+    }
+
+    public func beginStepTimeline(labels: [String]) {
+        stepTimelineStartedAt = Date()
+        stepTimelineFinishedAt = nil
+        stepTimeline = labels.enumerated().map { idx, label in
+            StepTimelineItem(id: "step-\(idx)-\(UUID().uuidString.prefix(6))", label: label, status: .pending)
+        }
+    }
+
+    public func appendOrUpdateTimelineStep(id: String, label: String, status: StepTimelineStatus, durationMs: Int? = nil) {
+        if stepTimelineStartedAt == nil {
+            stepTimelineStartedAt = Date()
+        }
+        stepTimelineFinishedAt = nil
+        let safeLabel = config.privacyShieldEnabled ? PrivacyShield.redactText(label) : label
+        if let idx = stepTimeline.firstIndex(where: { $0.id == id }) {
+            stepTimeline[idx].label = safeLabel
+            stepTimeline[idx].status = status
+            if let durationMs {
+                stepTimeline[idx].durationMs = durationMs
+            }
+        } else {
+            stepTimeline.append(StepTimelineItem(id: id, label: safeLabel, status: status, durationMs: durationMs))
+        }
+    }
+
+    public func finishStepTimeline() {
+        if stepTimelineStartedAt != nil && stepTimelineFinishedAt == nil {
+            stepTimelineFinishedAt = Date()
+        }
+    }
+
+    public func clearStepTimeline() {
+        stepTimeline = []
+        stepTimelineStartedAt = nil
+        stepTimelineFinishedAt = nil
+    }
+
+    public func showBlocker(_ card: BlockerCardState) {
+        let safeReason = config.privacyShieldEnabled ? PrivacyShield.redactText(card.reason) : card.reason
+        let safeTitle = config.privacyShieldEnabled ? PrivacyShield.redactText(card.title) : card.title
+        blockerCard = BlockerCardState(
+            id: card.id,
+            title: safeTitle,
+            reason: safeReason,
+            actions: card.actions,
+            failedPrompt: card.failedPrompt
+        )
+    }
+
+    public func clearBlocker() {
+        blockerCard = nil
+    }
+
+    public var supportsTypeOver: Bool {
+        guard !isPillInputActive, !isMicListening, pendingConfirmation == nil else { return false }
+        return phase == .complete || phase == .error || phase == .userControl || statusText.localizedCaseInsensitiveContains("stopped")
+    }
+
+    public func activatePillInput(prefill: String? = nil) {
+        completeResetTask?.cancel()
+        isPillInputActive = true
+        if let prefill {
+            pillDraftText = prefill
+        }
+    }
+
+    @discardableResult
+    public func beginTypeOver(character: String) -> Bool {
+        guard supportsTypeOver else { return false }
+        let scalars = character.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        guard !scalars.isEmpty else { return false }
+        completeResetTask?.cancel()
+        isPillInputActive = true
+        pillDraftText = String(String.UnicodeScalarView(scalars))
+        if phase == .complete || phase == .error || phase == .userControl {
+            phase = .idle
+            statusText = "Ready"
+        }
+        return true
+    }
+
+    public func dismissPillInput(clearDraft: Bool = false) {
+        isPillInputActive = false
+        if clearDraft {
+            pillDraftText = ""
+            attachedImage = nil
+        }
+    }
+
+    public func setAttachedImage(_ draft: AttachedImageDraft?) {
+        attachedImage = draft
+    }
+
+    public func moveOverlayCursor(
+        to point: CGPoint,
+        clicked: Bool = false,
+        allowPostClickGrace: Bool = false,
+        action: AgentCursorAction? = nil,
+        isBackgroundGhost: Bool? = nil,
+        targetRect: CGRect? = nil,
+        appendDragTrail: Bool = false
+    ) {
         guard config.showCursorOverlay,
               (HardwareGuard.shared.isAgentActing || (allowPostClickGrace && !HardwareGuard.shared.isStopTriggered && !HardwareGuard.shared.isTakeoverTriggered)) else {
             cursorVisible = false
@@ -211,6 +369,31 @@ public final class RuntimeState: ObservableObject {
         cursorHideTask?.cancel()
         cursorPoint = point
         cursorVisible = true
+        if let action {
+            cursorAction = action
+        } else if clicked {
+            cursorAction = .click(label: nil)
+        }
+        if let isBackgroundGhost {
+            cursorIsBackgroundGhost = isBackgroundGhost
+        }
+        if appendDragTrail {
+            cursorDragTrail.append(point)
+            if cursorDragTrail.count > 20 {
+                cursorDragTrail.removeFirst(cursorDragTrail.count - 20)
+            }
+        } else if action != .drag {
+            if !cursorDragTrail.isEmpty { cursorDragTrail.removeAll() }
+        }
+        if let targetRect, targetRect.width >= 2, targetRect.height >= 2 {
+            cursorTargetRect = targetRect
+            targetRectClearTask?.cancel()
+            targetRectClearTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 550_000_000)
+                guard !Task.isCancelled else { return }
+                self?.cursorTargetRect = nil
+            }
+        }
         if clicked {
             lastClickPulseTime = CFAbsoluteTimeGetCurrent()
             clickPulseId &+= 1
@@ -219,14 +402,22 @@ public final class RuntimeState: ObservableObject {
             try? await Task.sleep(nanoseconds: 850_000_000)
             guard !Task.isCancelled else { return }
             self?.cursorVisible = false
+            self?.cursorAction = .idle
+            self?.cursorDragTrail.removeAll()
         }
     }
 
     public func hideOverlayCursor(immediate: Bool = false) {
         cursorHideTask?.cancel()
         cursorHideTask = nil
+        targetRectClearTask?.cancel()
+        targetRectClearTask = nil
         if immediate {
             cursorVisible = false
+            cursorAction = .idle
+            cursorIsBackgroundGhost = false
+            cursorTargetRect = nil
+            cursorDragTrail.removeAll()
             return
         }
         let elapsed = CFAbsoluteTimeGetCurrent() - lastClickPulseTime
@@ -236,17 +427,28 @@ public final class RuntimeState: ObservableObject {
                 try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
                 guard !Task.isCancelled else { return }
                 self?.cursorVisible = false
+                self?.cursorAction = .idle
+                self?.cursorIsBackgroundGhost = false
+                self?.cursorTargetRect = nil
+                self?.cursorDragTrail.removeAll()
             }
         } else {
             cursorVisible = false
+            cursorAction = .idle
+            cursorIsBackgroundGhost = false
+            cursorTargetRect = nil
+            cursorDragTrail.removeAll()
         }
     }
 
     public func markUserTookControl(reason: String) {
         userControlResetTask?.cancel()
+        completeResetTask?.cancel()
         isHumanPaused = true
         phase = .userControl
         statusText = reason
+        isStreamingReply = false
+        isScreenPenActive = false
         hideOverlayCursor(immediate: true)
         clearAnnotations()
         stopGuide()

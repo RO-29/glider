@@ -120,6 +120,9 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
                 RuntimeState.shared.clearAnnotations()
             }
         }
+        HardwareGuard.shared.onPrimaryShortcutTap = {
+            Task { @MainActor in StatusPillController.shared.toggleInput() }
+        }
         HardwareGuard.shared.onPushToTalkDown = {
             Task { @MainActor in await VoiceEngine.shared.startPushToTalk() }
         }
@@ -243,26 +246,67 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
+    public func handleBlockerAction(_ action: BlockerRecoveryAction) {
+        let failedPrompt = RuntimeState.shared.blockerCard?.failedPrompt
+        RuntimeState.shared.clearBlocker()
+        switch action {
+        case .retry:
+            if let failedPrompt, !failedPrompt.isEmpty {
+                submitTextCommand(failedPrompt, attachedImage: nil)
+            }
+        case .switchToGuide:
+            RuntimeState.shared.config.executionMode = .guide
+            if let failedPrompt, !failedPrompt.isEmpty {
+                submitTextCommand(failedPrompt, attachedImage: nil)
+            } else {
+                RuntimeState.shared.showReply(title: "Guide Mode", body: "Switched to read-only Guide mode.", accentHex: "#38BDF8", autoHideSeconds: 3)
+            }
+        case .openSettings(let tab):
+            RuntimeState.shared.selectedSettingsTab = tab
+            openSettingsWindow(forPermissionPrompt: false)
+        case .openSystemPrivacy(let pane):
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+                NSWorkspace.shared.open(url)
+            }
+        case .cancel:
+            break
+        }
+    }
+
     public func dispatchUserCommand(_ rawPrompt: String) {
+        submitTextCommand(rawPrompt, attachedImage: nil)
+    }
+
+    public func submitTextCommand(_ rawPrompt: String, attachedImage: AttachedImageDraft? = nil) {
         let prompt = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else { return }
+        guard !prompt.isEmpty || attachedImage != nil else { return }
+        let effectivePrompt = prompt.isEmpty ? "Explain and help with this image." : prompt
         SpeechSynthesizer.shared.stopSpeaking()
         refreshPermissions()
         HardwareGuard.shared.clearHumanPauseLatch()
         RuntimeState.shared.clearHumanPause()
+        RuntimeState.shared.clearBlocker()
+        RuntimeState.shared.clearStepTimeline()
         RuntimeState.shared.clearAnnotations()
         RuntimeState.shared.hideOverlayCursor(immediate: true)
+        RuntimeState.shared.lastUserPrompt = effectivePrompt
 
-        // If Live Mode is active, route typed text straight into the Live session.
+        // If Live Mode is active, route typed text and any attached image straight into the Live session.
         if LiveSessionManager.shared.isRunning {
-            Task { await LiveSessionManager.shared.sendTypedPrompt(prompt) }
+            Task {
+                if let img = attachedImage {
+                    await LiveSessionManager.shared.sendAnnotatedFrame(jpegData: img.jpegData, caption: effectivePrompt)
+                } else {
+                    await LiveSessionManager.shared.sendTypedPrompt(effectivePrompt)
+                }
+            }
             return
         }
 
         let start = Date()
         let activeMode = RuntimeState.shared.config.executionMode
 
-        if let local = LocalCommandRouter.parse(prompt) {
+        if attachedImage == nil, let local = LocalCommandRouter.parse(effectivePrompt) {
             if case .stop = local {
                 emergencyStop(reason: "Stopped by command", latchHumanPause: false)
                 return
@@ -275,7 +319,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
                 localNeedsAX = (activeMode != .dryRun && activeMode != .guide)
             }
             if localNeedsAX && !RuntimeState.shared.permissions.accessibility {
-                promptForMissingAccessibility()
+                promptForMissingAccessibility(failedPrompt: effectivePrompt)
                 return
             }
             activeCommandTask?.cancel()
@@ -285,9 +329,10 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
                 guard !Task.isCancelled, HardwareGuard.shared.currentStopEpoch == stopEpochAtLaunch else { return }
                 let outcome = await LocalCommandRouter.executeWithStatus(local)
                 if Task.isCancelled || HardwareGuard.shared.currentStopEpoch != stopEpochAtLaunch { return }
-                let elapsed = Int(Date().timeIntervalSince(start) * 1000)
+                let elapsedSec = Date().timeIntervalSince(start)
+                let elapsed = Int(elapsedSec * 1000)
                 TaskAndHistoryStore.shared.recordHistory(
-                    prompt: prompt,
+                    prompt: effectivePrompt,
                     reply: outcome.message,
                     mode: activeMode,
                     provider: "instant",
@@ -296,8 +341,12 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
                 )
                 RuntimeState.shared.refreshTasksAndHistory()
                 RuntimeState.shared.hideOverlayCursor(immediate: true)
-                RuntimeState.shared.phase = outcome.ok ? (RuntimeState.shared.isMicListening ? .listening : .idle) : .error
-                RuntimeState.shared.statusText = outcome.ok ? (RuntimeState.shared.isVoiceModeEnabled ? "Listening..." : "Ready") : "Failed"
+                if outcome.ok {
+                    RuntimeState.shared.markCommandCompleted(durationSeconds: elapsedSec, status: "Done")
+                } else {
+                    RuntimeState.shared.phase = .error
+                    RuntimeState.shared.statusText = "Failed"
+                }
                 RuntimeState.shared.showReply(
                     title: outcome.ok ? "Instant Action" : "Action Failed",
                     body: outcome.message,
@@ -313,7 +362,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
 
         if activeMode != .dryRun && activeMode != .guide && RuntimeState.shared.config.brainMode != .demo && !RuntimeState.shared.permissions.accessibility {
-            promptForMissingAccessibility()
+            promptForMissingAccessibility(failedPrompt: effectivePrompt)
             return
         }
 
@@ -322,14 +371,19 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
             await BatchExecutor.shared.resetForNewUserCommand()
             let cfg = RuntimeState.shared.config
             RuntimeState.shared.phase = .thinking
-            RuntimeState.shared.statusText = "Working on: \(prompt.prefix(38))"
+            RuntimeState.shared.statusText = "Working on: \(effectivePrompt.prefix(38))"
 
-            let result = await DirectModelClient.runPrompt(prompt: prompt, config: cfg)
+            let result = await DirectModelClient.runPrompt(
+                prompt: effectivePrompt,
+                config: cfg,
+                attachedImage: attachedImage
+            )
 
             if Task.isCancelled { return }
-            let elapsed = Int(Date().timeIntervalSince(start) * 1000)
+            let elapsedSec = Date().timeIntervalSince(start)
+            let elapsed = Int(elapsedSec * 1000)
             TaskAndHistoryStore.shared.recordHistory(
-                prompt: prompt,
+                prompt: effectivePrompt,
                 reply: result.reply,
                 mode: cfg.executionMode,
                 provider: cfg.brainMode.rawValue,
@@ -338,8 +392,21 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
             )
             RuntimeState.shared.refreshTasksAndHistory()
             RuntimeState.shared.hideOverlayCursor(immediate: true)
-            RuntimeState.shared.phase = result.ok ? (RuntimeState.shared.isMicListening ? .listening : .idle) : .error
-            RuntimeState.shared.statusText = result.ok ? (RuntimeState.shared.isVoiceModeEnabled ? "Listening..." : "Ready") : "Failed"
+            RuntimeState.shared.finishStepTimeline()
+            if result.ok {
+                RuntimeState.shared.markCommandCompleted(durationSeconds: elapsedSec, status: "Done")
+            } else {
+                RuntimeState.shared.phase = .error
+                RuntimeState.shared.statusText = "Failed"
+                if result.reply.localizedCaseInsensitiveContains("external data disclosure") {
+                    RuntimeState.shared.showBlocker(BlockerCardState(
+                        title: "External Disclosure Required",
+                        reason: result.reply,
+                        actions: [.openSettings(tab: "models"), .cancel],
+                        failedPrompt: effectivePrompt
+                    ))
+                }
+            }
             RuntimeState.shared.showReply(
                 title: result.ok ? "Glider" : "Error",
                 body: result.reply,
@@ -371,6 +438,9 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
         RuntimeState.shared.hideOverlayCursor(immediate: true)
         RuntimeState.shared.clearAnnotations()
         RuntimeState.shared.stopGuide()
+        RuntimeState.shared.clearBlocker()
+        RuntimeState.shared.isStreamingReply = false
+        ScreenPenOverlayController.shared.deactivate()
         OverlayCanvasController.shared.closeAllPanels()
         Task { await BatchExecutor.shared.stopAndClear(clearHumanPauseLatch: !latchHumanPause) }
         Task { await ClaudeCodeRunner.shared.cancelActive() }
@@ -385,6 +455,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
         activeCommandTask = nil
         SpeechSynthesizer.shared.stopSpeaking()
         VoiceEngine.shared.cancelPushToTalk()
+        ScreenPenOverlayController.shared.deactivate()
         InputDriver.shared.releaseAllModifiersAndButtons()
         Task { await ClaudeCodeRunner.shared.cancelActive() }
         Task { await CodexPlanRunner.shared.cancelActive() }
@@ -410,19 +481,18 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func promptForMissingAccessibility() {
+    private func promptForMissingAccessibility(failedPrompt: String? = nil) {
         _ = AccessibilityTree.shared.isTrusted(prompt: true)
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
         openSettingsWindow(forPermissionPrompt: true)
-        RuntimeState.shared.showReply(
+        RuntimeState.shared.showBlocker(BlockerCardState(
             title: "Accessibility Permission Required",
-            body: "Enable Glider in System Settings > Privacy & Security > Accessibility (and Screen Recording), then run your command again.",
-            accentHex: "#EF4444",
-            autoHideSeconds: nil,
-            isError: true
-        )
+            reason: "Enable Glider in System Settings > Privacy & Security > Accessibility (and Screen Recording), then retry.",
+            actions: [.openSystemPrivacy(pane: "Privacy_Accessibility"), .openSettings(tab: "control"), .retry, .cancel],
+            failedPrompt: failedPrompt
+        ))
         SoundFeedback.play(.error)
     }
 
@@ -443,8 +513,9 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
         popover = pop
 
         let menu = NSMenu()
-        commandBarMenuItem = menu.addItem(withTitle: "Open Command Bar", action: #selector(openBarAction), keyEquivalent: "")
+        commandBarMenuItem = menu.addItem(withTitle: "Open Text Pill", action: #selector(openBarAction), keyEquivalent: "")
         voiceMenuItem = menu.addItem(withTitle: "Toggle Voice Mode", action: #selector(toggleVoiceAction), keyEquivalent: "")
+        menu.addItem(withTitle: "Screen-Pen (Circle Region)", action: #selector(toggleScreenPenAction), keyEquivalent: "")
         updateMenuBarHotKeyLabels()
         menu.addItem(.separator())
         menu.addItem(withTitle: "Stop All Actions (Esc×2)", action: #selector(stopAction), keyEquivalent: "")
@@ -516,8 +587,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
 
     private func updateMenuBarHotKeyLabels() {
         commandBarMenuItem?.title = HardwareGuard.shared.commandBarHotKeyRegistered
-            ? "Open Command Bar (⌃⌥T)"
-            : "Open Command Bar (Shortcut conflict, see Settings)"
+            ? "Open Text Pill (⌃⌥T)"
+            : "Open Text Pill (Shortcut conflict, see Settings)"
         voiceMenuItem?.title = HardwareGuard.shared.voiceHotKeyRegistered
             ? "Toggle Voice Mode (⌃⌥V)"
             : "Toggle Voice Mode (Shortcut conflict, see Settings)"
@@ -525,6 +596,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
 
     @objc private func openBarAction() { CommandBarController.shared.show() }
     @objc private func toggleVoiceAction() { VoiceEngine.shared.toggleListening() }
+    @objc private func toggleScreenPenAction() { ScreenPenOverlayController.shared.toggle() }
     @objc private func stopAction() { emergencyStop(reason: "Stopped from menu bar", latchHumanPause: true) }
     @objc private func undoAction() {
         Task {
@@ -536,7 +608,10 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
         RuntimeState.shared.clearAnnotations()
         RuntimeState.shared.stopGuide()
         RuntimeState.shared.clearReply()
+        RuntimeState.shared.clearBlocker()
+        RuntimeState.shared.clearStepTimeline()
         RuntimeState.shared.hideOverlayCursor(immediate: true)
+        ScreenPenOverlayController.shared.deactivate()
         OverlayCanvasController.shared.closeAllPanels()
         StatusPillController.shared.dismissImmediately()
     }

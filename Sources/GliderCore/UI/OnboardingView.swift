@@ -140,7 +140,7 @@ public struct OnboardingView: View {
             Text("3. You are always in control")
                 .font(.headline)
             VStack(alignment: .leading, spacing: 6) {
-                Text("• Hold \(ShortcutRecorderView.formatShortcut(keyCode: state.config.pushToTalkKeyCode, carbonModifiers: state.config.pushToTalkModifiers)) to talk, or press ⌃⌥T for the Command Bar.")
+                Text("• Tap \(ShortcutRecorderView.formatShortcut(keyCode: state.config.pushToTalkKeyCode, carbonModifiers: state.config.pushToTalkModifiers)) to type, or hold it to talk. Secondary shortcuts: ⌃⌥T text, ⌃⌥V voice.")
                 Text("• Press Esc once to clear drawings, or Esc twice (or Option+Esc) to stop everything immediately.")
                 Text("• Move the mouse or type anytime in Drive mode to take back control.")
                 Text("• Risky actions like Quit (⌘Q), Close (⌘W), Send, Delete, and Pay always ask first.")
@@ -174,9 +174,34 @@ public struct OnboardingView: View {
 
     private func runZeroPermissionPreview() {
         previewRan = true
-        Task {
-            let res = await DirectModelClient.runOfflineDemoPlanner(prompt: "how do I try glider", mode: .guide)
-            state.showReply(title: "Zero-Permission Preview", body: res.reply, accentHex: "#38BDF8", autoHideSeconds: 6)
+        let bounds = CGDisplayBounds(CGMainDisplayID())
+        let cx = bounds.midX
+        let cy = bounds.midY
+        let spotlight = OverlayAnnotation(
+            kind: .spotlight,
+            rect: RectBox(x: cx - 105, y: cy - 34, w: 210, h: 68),
+            label: "Animated Guide Spotlight",
+            colorHex: "#38BDF8",
+            ttlSeconds: 5.5
+        )
+        let arrow = OverlayAnnotation(
+            kind: .arrow,
+            rect: RectBox(x: cx - 220, y: cy - 125, w: 120, h: 90),
+            endPoint: PointBox(x: cx - 92, y: cy - 20),
+            label: "Curved Ink Arrow",
+            colorHex: "#FB923C",
+            ttlSeconds: 5.5
+        )
+        state.setAnnotations([spotlight, arrow], append: false)
+        SoundFeedback.play(.approved)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 750_000_000)
+            state.showReply(
+                title: "Zero-Permission Preview",
+                body: "Glider drew an animated spotlight and curved ink arrow on screen without posting input or requiring permissions.",
+                accentHex: "#38BDF8",
+                autoHideSeconds: 6
+            )
         }
     }
 }

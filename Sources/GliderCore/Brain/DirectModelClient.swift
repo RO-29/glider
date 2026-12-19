@@ -12,7 +12,8 @@ public enum DirectModelClient {
     public static func runPrompt(
         prompt: String,
         config: GliderConfig,
-        modeOverride: ExecutionMode? = nil
+        modeOverride: ExecutionMode? = nil,
+        attachedImage: AttachedImageDraft? = nil
     ) async -> (ok: Bool, reply: String) {
         let effectiveMode = modeOverride ?? config.executionMode
 
@@ -22,6 +23,10 @@ public enum DirectModelClient {
         }
 
         if config.brainMode == .demo {
+            if let attachedImage, attachedImage.isScreenPen {
+                let thumb = OverlayGeometry.makeThumbnailJPEG(from: attachedImage.jpegData)
+                await MainActor.run { RuntimeState.shared.setRedactedThumbnail(thumb) }
+            }
             return await runOfflineDemoPlanner(prompt: prompt, mode: effectiveMode)
         }
 
@@ -65,8 +70,17 @@ public enum DirectModelClient {
         var encodedWidth = 1280.0
         var encodedHeight = 800.0
         var rawJPEGData: Data? = nil
+        var extraJPEGImagesB64: [String] = []
 
-        let jpegB64: String? = await {
+        var jpegB64: String? = await {
+            if let penImg = attachedImage, penImg.isScreenPen {
+                encodedWidth = Double(penImg.pixelWidth)
+                encodedHeight = Double(penImg.pixelHeight)
+                rawJPEGData = penImg.jpegData
+                let thumb = OverlayGeometry.makeThumbnailJPEG(from: penImg.jpegData)
+                await MainActor.run { RuntimeState.shared.setRedactedThumbnail(thumb) }
+                return penImg.jpegData.base64EncodedString()
+            }
             guard let raw = try? await ScreenStream.shared.captureLatest(
                 excludedApps: excluded,
                 privateAppBundleID: privateBundle,
@@ -118,9 +132,20 @@ public enum DirectModelClient {
             encodedWidth = Double(rendered.frame.encodedWidth)
             encodedHeight = Double(rendered.frame.encodedHeight)
             rawJPEGData = rendered.frame.jpegData
+            let thumb = OverlayGeometry.makeThumbnailJPEG(from: rendered.frame.jpegData)
+            await MainActor.run { RuntimeState.shared.setRedactedThumbnail(thumb) }
             await BatchExecutor.shared.updateCatalog(rendered.frame.elements, snapshotId: axSnap.snapshotId, generation: axSnap.generation)
             return rendered.frame.jpegData.base64EncodedString()
         }()
+
+        if let pasted = attachedImage, !pasted.isScreenPen {
+            if jpegB64 == nil {
+                jpegB64 = pasted.jpegData.base64EncodedString()
+                rawJPEGData = pasted.jpegData
+            } else {
+                extraJPEGImagesB64.append(pasted.jpegData.base64EncodedString())
+            }
+        }
 
         let obsMs = Int(Date().timeIntervalSince(obsStart) * 1000)
 
@@ -173,10 +198,14 @@ public enum DirectModelClient {
             }
         }()
 
+        let penHint = (attachedImage?.isScreenPen == true)
+            ? "\nThe user circled a region of interest in blue ink on the attached screen image. Focus on the circled region."
+            : ""
+
         let sysPrompt = """
         You are Glider, a fast macOS voice and screen agent.
         \(modeGuideRule)
-        \(coordNote)\(langLine)\(appNotesBlock)
+        \(coordNote)\(langLine)\(penHint)\(appNotesBlock)
         Emit ONE command per line so each step executes immediately as it streams:
           press #N | type #N "text" | focus #N
           click X Y [left|right] | double X Y | drag X1 Y1 X2 Y2 | scroll X Y DX DY
@@ -222,13 +251,16 @@ public enum DirectModelClient {
             observationMs: obsMs
         )
 
+        await MainActor.run { RuntimeState.shared.isStreamingReply = true }
         let streamRes = await streamWithSingleRetry(
             config: config,
             system: sysPrompt,
             user: prompt,
             jpegB64: jpegB64,
+            extraJPEGImagesB64: extraJPEGImagesB64,
             dispatcher: streamingExecutor
         )
+        await MainActor.run { RuntimeState.shared.isStreamingReply = false }
 
         if !streamRes.ok {
             return (false, scrubProviderError(streamRes.errorText))
@@ -492,6 +524,9 @@ public enum DirectModelClient {
         case "ollama":
             let key = KeychainStore.load(.ollama) ?? ""
             res = await oneShotOpenAICompatible(endpoint: config.ollamaEndpointURL, system: "Reply with OK.", user: "Ping", jpegB64: nil, model: model, apiKey: key, maxTokens: 20, timeoutSeconds: 20)
+        case "customopenai":
+            let key = KeychainStore.load(.custom) ?? ""
+            res = await oneShotOpenAICompatible(endpoint: config.customEndpointURL, system: "Reply with OK.", user: "Ping", jpegB64: nil, model: model, apiKey: key, maxTokens: 20, timeoutSeconds: 20)
         case "demo":
             return (true, "demo:offline OK (0ms)")
         default:
@@ -505,6 +540,59 @@ public enum DirectModelClient {
             return (false, "\(vendor):\(model) inconclusive: returned empty text within 20 tokens")
         }
         return (false, "\(vendor):\(model) failed: \(scrubProviderError(clean))")
+    }
+
+    // Inline Settings probe for the active BrainMode respecting external egress consent.
+    public static func testModelConnection(config: GliderConfig) async -> (ok: Bool, message: String) {
+        let start = Date()
+        let fmtElapsed: () -> String = {
+            String(format: "%.2f s", max(0.01, Date().timeIntervalSince(start)))
+        }
+        if EgressDisclosure.requiresExternalConsent(for: config) {
+            return (false, "Accept external data disclosure in Privacy first.")
+        }
+        switch config.brainMode {
+        case .demo:
+            return (true, "Working (\(fmtElapsed()))")
+        case .claudeCode:
+            guard let bin = ClaudeCodeRunner.resolveClaudeBinary(configuredPath: config.claudeCLIPath) else {
+                return (false, "Claude Code CLI not found. Install it or set its path.")
+            }
+            let ok = await probeLocalBinaryVersion(path: bin)
+            return ok
+                ? (true, "Working (\(fmtElapsed()))")
+                : (false, "Claude CLI failed to run at \(bin).")
+        case .chatgptPlan:
+            guard let bin = CodexPlanRunner.resolveCodexBinary(configuredPath: config.chatgptCLIPath) else {
+                return (false, "Codex CLI not found. Install it or set its path.")
+            }
+            let ok = await probeLocalBinaryVersion(path: bin)
+            return ok
+                ? (true, "Working (\(fmtElapsed()))")
+                : (false, "Codex CLI failed to run at \(bin).")
+        case .anthropic, .openai, .gemini, .openrouter, .deepseek, .ollama, .customOpenAI:
+            let res = await pingProvider(config: config)
+            return res.ok
+                ? (true, "Working (\(fmtElapsed()))")
+                : (false, res.detail)
+        }
+    }
+
+    private static func probeLocalBinaryVersion(path: String) async -> Bool {
+        await Task.detached(priority: .utility) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: path)
+            proc.arguments = ["--version"]
+            proc.standardOutput = Pipe()
+            proc.standardError = Pipe()
+            do {
+                try proc.run()
+                proc.waitUntilExit()
+                return proc.terminationStatus == 0
+            } catch {
+                return false
+            }
+        }.value
     }
 
     /// Fetch live vision-capable models from OpenRouter or local Ollama for `glider --models`.
@@ -571,6 +659,7 @@ public enum DirectModelClient {
         system: String,
         user: String,
         jpegB64: String?,
+        extraJPEGImagesB64: [String] = [],
         dispatcher: StreamingLineDispatcher
     ) async -> (ok: Bool, fullText: String, errorText: String) {
         for attempt in 0..<2 {
@@ -579,6 +668,7 @@ public enum DirectModelClient {
                 system: system,
                 user: user,
                 jpegB64: jpegB64,
+                extraJPEGImagesB64: extraJPEGImagesB64,
                 dispatcher: dispatcher
             )
             if result.ok {
@@ -598,6 +688,7 @@ public enum DirectModelClient {
         system: String,
         user: String,
         jpegB64: String?,
+        extraJPEGImagesB64: [String] = [],
         dispatcher: StreamingLineDispatcher
     ) async -> (ok: Bool, fullText: String, errorText: String, retryable: Bool) {
         switch config.brainMode {
@@ -605,7 +696,7 @@ public enum DirectModelClient {
             guard let key = KeychainStore.load(.anthropic) else {
                 return (false, "", "No key for Anthropic. Add your key in Glider Settings > Models.", false)
             }
-            return await streamAnthropic(system: system, user: user, jpegB64: jpegB64, model: config.anthropicModel, apiKey: key, dispatcher: dispatcher)
+            return await streamAnthropic(system: system, user: user, jpegB64: jpegB64, extraJPEGImagesB64: extraJPEGImagesB64, model: config.anthropicModel, apiKey: key, dispatcher: dispatcher)
 
         case .openai:
             guard let key = KeychainStore.load(.openai) else {
@@ -617,6 +708,7 @@ public enum DirectModelClient {
                 system: system,
                 user: user,
                 jpegB64: jpegB64,
+                extraJPEGImagesB64: extraJPEGImagesB64,
                 model: config.openaiModel,
                 apiKey: key,
                 timeoutSeconds: 60,
@@ -628,7 +720,7 @@ public enum DirectModelClient {
             guard let key = KeychainStore.load(.gemini) else {
                 return (false, "", "No key for Google Gemini. Add your key in Glider Settings > Models.", false)
             }
-            return await streamGemini(system: system, user: user, jpegB64: jpegB64, model: config.geminiModel, apiKey: key, dispatcher: dispatcher)
+            return await streamGemini(system: system, user: user, jpegB64: jpegB64, extraJPEGImagesB64: extraJPEGImagesB64, model: config.geminiModel, apiKey: key, dispatcher: dispatcher)
 
         case .openrouter:
             guard let key = KeychainStore.load(.openrouter) else {
@@ -640,6 +732,7 @@ public enum DirectModelClient {
                 system: system,
                 user: user,
                 jpegB64: jpegB64,
+                extraJPEGImagesB64: extraJPEGImagesB64,
                 model: config.openrouterModel,
                 apiKey: key,
                 timeoutSeconds: 60,
@@ -658,6 +751,7 @@ public enum DirectModelClient {
                 system: system,
                 user: user,
                 jpegB64: jpegB64,
+                extraJPEGImagesB64: extraJPEGImagesB64,
                 model: config.deepseekModel,
                 apiKey: key,
                 timeoutSeconds: 60,
@@ -673,6 +767,7 @@ public enum DirectModelClient {
                 system: system,
                 user: user,
                 jpegB64: jpegB64,
+                extraJPEGImagesB64: extraJPEGImagesB64,
                 model: config.ollamaModel,
                 apiKey: key,
                 timeoutSeconds: 300,
@@ -689,6 +784,7 @@ public enum DirectModelClient {
                 system: system,
                 user: user,
                 jpegB64: jpegB64,
+                extraJPEGImagesB64: extraJPEGImagesB64,
                 model: config.customModel,
                 apiKey: key,
                 timeoutSeconds: isLocal ? 300 : 60,
@@ -705,6 +801,7 @@ public enum DirectModelClient {
         system: String,
         user: String,
         jpegB64: String?,
+        extraJPEGImagesB64: [String] = [],
         model: String,
         apiKey: String,
         dispatcher: StreamingLineDispatcher
@@ -715,6 +812,9 @@ public enum DirectModelClient {
         var content: [[String: Any]] = []
         if let jpegB64 {
             content.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": jpegB64]])
+        }
+        for extra in extraJPEGImagesB64 {
+            content.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": extra]])
         }
         content.append(["type": "text", "text": user])
 
@@ -793,6 +893,7 @@ public enum DirectModelClient {
         system: String,
         user: String,
         jpegB64: String?,
+        extraJPEGImagesB64: [String] = [],
         model: String,
         apiKey: String,
         timeoutSeconds: Double,
@@ -806,6 +907,9 @@ public enum DirectModelClient {
         var userContent: [[String: Any]] = [["type": "text", "text": user]]
         if let jpegB64 {
             userContent.append(["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(jpegB64)"]])
+        }
+        for extra in extraJPEGImagesB64 {
+            userContent.append(["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(extra)"]])
         }
         var payload: [String: Any] = [
             "model": model,
@@ -890,6 +994,7 @@ public enum DirectModelClient {
         system: String,
         user: String,
         jpegB64: String?,
+        extraJPEGImagesB64: [String] = [],
         model: String,
         apiKey: String,
         dispatcher: StreamingLineDispatcher
@@ -902,6 +1007,9 @@ public enum DirectModelClient {
         var parts: [[String: Any]] = [["text": user]]
         if let jpegB64 {
             parts.append(["inline_data": ["mime_type": "image/jpeg", "data": jpegB64]])
+        }
+        for extra in extraJPEGImagesB64 {
+            parts.append(["inline_data": ["mime_type": "image/jpeg", "data": extra]])
         }
         let payload: [String: Any] = [
             "system_instruction": ["parts": [["text": system]]],

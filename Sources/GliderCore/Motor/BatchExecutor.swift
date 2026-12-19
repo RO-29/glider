@@ -404,6 +404,7 @@ public actor BatchExecutor {
                 RuntimeState.shared.totalSteps = max(totalPlanned, completedCount + remainingCount - 1)
                 RuntimeState.shared.currentStepLabel = stepLabel
                 RuntimeState.shared.statusText = "\(completedCount)/\(RuntimeState.shared.totalSteps) \(stepLabel)"
+                RuntimeState.shared.appendOrUpdateTimelineStep(id: step.id, label: stepLabel, status: .running)
                 RuntimeState.shared.log("Step \(step.id): \(stepLabel)")
             }
 
@@ -553,6 +554,14 @@ public actor BatchExecutor {
 
             switch outcome.report.outcome {
             case .succeeded, .skipped, .dryRunPlanned:
+                await MainActor.run {
+                    RuntimeState.shared.appendOrUpdateTimelineStep(
+                        id: step.id,
+                        label: stepLabel,
+                        status: .done,
+                        durationMs: outcome.report.durationMs
+                    )
+                }
                 if state.queue.first?.id == step.id {
                     state.queue.removeFirst()
                 }
@@ -570,6 +579,7 @@ public actor BatchExecutor {
                 lastBatchStatus = .held
                 await MainActor.run {
                     _ = ActionJournal.shared.finishBatch()
+                    RuntimeState.shared.appendOrUpdateTimelineStep(id: step.id, label: stepLabel, status: .pending)
                     RuntimeState.shared.phase = .confirming
                     RuntimeState.shared.statusText = outcome.report.detail
                 }
@@ -589,11 +599,22 @@ public actor BatchExecutor {
                 state.heldId = step.id
                 state.status = .held
                 lastBatchStatus = .held
+                let failureDetail = outcome.report.detail
                 await MainActor.run {
                     _ = ActionJournal.shared.finishBatch()
+                    RuntimeState.shared.appendOrUpdateTimelineStep(
+                        id: step.id,
+                        label: stepLabel,
+                        status: .failed,
+                        durationMs: outcome.report.durationMs
+                    )
+                    RuntimeState.shared.finishStepTimeline()
                     RuntimeState.shared.phase = RuntimeState.shared.isMicListening ? .listening : .idle
                     RuntimeState.shared.statusText = "Held: \(step.id)"
                     RuntimeState.shared.hideOverlayCursor(immediate: false)
+                    if interactiveGUI, let blocker = Self.blockerCard(forFailure: failureDetail, failedPrompt: RuntimeState.shared.lastUserPrompt) {
+                        RuntimeState.shared.showBlocker(blocker)
+                    }
                 }
                 let elapsed = Int(Date().timeIntervalSince(batchStart) * 1000)
                 lastExecutedReports = reports
@@ -611,9 +632,25 @@ public actor BatchExecutor {
                 state.heldId = step.id
                 state.status = .userTookControl
                 lastBatchStatus = .userTookControl
+                let cancelDetail = outcome.report.detail
                 await MainActor.run {
                     _ = ActionJournal.shared.finishBatch()
+                    RuntimeState.shared.appendOrUpdateTimelineStep(
+                        id: step.id,
+                        label: stepLabel,
+                        status: .failed,
+                        durationMs: outcome.report.durationMs
+                    )
+                    RuntimeState.shared.finishStepTimeline()
                     RuntimeState.shared.markUserTookControl(reason: "Cancelled by user")
+                    if interactiveGUI && cancelDetail.localizedCaseInsensitiveContains("declined") {
+                        RuntimeState.shared.showBlocker(BlockerCardState(
+                            title: "Action Declined",
+                            reason: cancelDetail,
+                            actions: [.switchToGuide, .retry, .cancel],
+                            failedPrompt: RuntimeState.shared.lastUserPrompt
+                        ))
+                    }
                 }
                 let elapsed = Int(Date().timeIntervalSince(batchStart) * 1000)
                 lastExecutedReports = reports
@@ -660,6 +697,7 @@ public actor BatchExecutor {
         lastBatchStatus = .completed
         await MainActor.run {
             _ = ActionJournal.shared.finishBatch()
+            RuntimeState.shared.finishStepTimeline()
             RuntimeState.shared.phase = RuntimeState.shared.isMicListening ? .listening : .idle
             RuntimeState.shared.statusText = RuntimeState.shared.isMicListening ? "Listening..." : "Done"
             RuntimeState.shared.currentStepLabel = ""
@@ -1096,7 +1134,20 @@ public actor BatchExecutor {
             let expectedBundle = hitInfo?.bundleID ?? ""
             let isRight = step.op == .rightClick
             let count = step.op == .doubleClick ? 2 : 1
+            let safeActionLabel = config.privacyShieldEnabled ? PrivacyShield.redactText(target.label) : target.label
+            let clickAction: AgentCursorAction = isRight
+                ? .rightClick(label: safeActionLabel)
+                : (count >= 2 ? .doubleClick(label: safeActionLabel) : .click(label: safeActionLabel))
             if bg && !isRight && count == 1 {
+                await MainActor.run {
+                    RuntimeState.shared.moveOverlayCursor(
+                        to: target.point,
+                        clicked: false,
+                        action: clickAction,
+                        isBackgroundGhost: true,
+                        targetRect: target.frame
+                    )
+                }
                 if let axIdx = target.axIndex {
                     let res = AccessibilityTree.shared.pressElement(
                         index: axIdx,
@@ -1106,6 +1157,16 @@ public actor BatchExecutor {
                         backgroundOnly: true
                     )
                     if res.ok {
+                        await MainActor.run {
+                            RuntimeState.shared.moveOverlayCursor(
+                                to: target.point,
+                                clicked: true,
+                                allowPostClickGrace: true,
+                                action: clickAction,
+                                isBackgroundGhost: true,
+                                targetRect: target.frame
+                            )
+                        }
                         let changed = await verifyChangeIfNeeded(step: step, baseline: baselineHash, nearPoint: target.point, excludedApps: excludedApps)
                         if let fail = changed.failureDetail {
                             return (StepReport(id: step.id, op: step.op, outcome: .failed, detail: fail, tier: target.tier, resolvedPoint: PointBox(target.point), durationMs: ms(), screenChanged: false), nil)
@@ -1123,7 +1184,18 @@ public actor BatchExecutor {
                 if bgRes.targetChanged {
                     return (StepReport(id: step.id, op: step.op, outcome: .failed, detail: bgRes.detail, tier: target.tier, resolvedPoint: PointBox(target.point), durationMs: ms()), nil)
                 }
-                if !bgRes.ok {
+                if bgRes.ok {
+                    await MainActor.run {
+                        RuntimeState.shared.moveOverlayCursor(
+                            to: target.point,
+                            clicked: true,
+                            allowPostClickGrace: true,
+                            action: clickAction,
+                            isBackgroundGhost: true,
+                            targetRect: target.frame
+                        )
+                    }
+                } else {
                     if isStepAborted() {
                         return (interruptedReport(step: step, tier: target.tier, point: target.point, durationMs: ms()), nil)
                     }
@@ -1138,6 +1210,8 @@ public actor BatchExecutor {
                         at: target.point,
                         clickCount: 1,
                         rightButton: false,
+                        actionLabel: safeActionLabel,
+                        targetRect: target.frame,
                         verifyBeforeMouseDown: { verifyTargetUnchanged() == nil }
                     )
                     if !ok {
@@ -1153,6 +1227,9 @@ public actor BatchExecutor {
                     clickCount: count,
                     rightButton: isRight,
                     speed: config.cursorSpeed,
+                    actionLabel: safeActionLabel,
+                    isBackgroundGhost: bg,
+                    targetRect: target.frame,
                     verifyBeforeMouseDown: { verifyTargetUnchanged() == nil }
                 )
                 if !ok {
@@ -1251,6 +1328,15 @@ public actor BatchExecutor {
                     usleep(20_000)
                 }
             }
+            await MainActor.run {
+                let anchor = targetPointForDisplay ?? InputDriver.shared.currentMouseLocation()
+                RuntimeState.shared.moveOverlayCursor(
+                    to: anchor,
+                    clicked: false,
+                    action: .type,
+                    isBackgroundGhost: bg
+                )
+            }
             let ok = InputDriver.shared.typeText(text)
             if !ok {
                 return (interruptedReport(step: step, tier: .system, point: nil, durationMs: ms()), nil)
@@ -1287,6 +1373,15 @@ public actor BatchExecutor {
             if let drift = verifyTargetUnchanged() {
                 return (StepReport(id: step.id, op: step.op, outcome: .failed, detail: drift, durationMs: ms()), nil)
             }
+            await MainActor.run {
+                let anchor = targetPointForDisplay ?? InputDriver.shared.currentMouseLocation()
+                RuntimeState.shared.moveOverlayCursor(
+                    to: anchor,
+                    clicked: false,
+                    action: .key(shortcut: keys.joined(separator: "+")),
+                    isBackgroundGhost: bg
+                )
+            }
             let ok = InputDriver.shared.pressHotkey(keys)
             if ok, let parsed = InputDriver.canonicalizeHotkey(keys), parsed.keyCode == 36 {
                 SafetyGate.clearTypedTerminalBuffer(bundleID: frontBundle, pid: targetPid, windowTitle: targetWindowTitle)
@@ -1303,6 +1398,22 @@ public actor BatchExecutor {
             let dx = Int32(clampedX)
             let pt: CGPoint? = (step.x != nil && step.y != nil && step.x!.isFinite && step.y!.isFinite)
                 ? CGPoint(x: step.x!, y: step.y!) : nil
+            let scrollDir: String = {
+                if dy > 0 { return "up" }
+                if dy < 0 { return "down" }
+                if dx > 0 { return "right" }
+                if dx < 0 { return "left" }
+                return ""
+            }()
+            await MainActor.run {
+                let anchor = pt ?? InputDriver.shared.currentMouseLocation()
+                RuntimeState.shared.moveOverlayCursor(
+                    to: anchor,
+                    clicked: false,
+                    action: .scroll(direction: scrollDir),
+                    isBackgroundGhost: bg
+                )
+            }
             let ok = InputDriver.shared.scroll(deltaY: dy, deltaX: dx, at: pt, preserveCursor: bg)
             if !ok { return (interruptedReport(step: step, tier: .coord, point: pt, durationMs: ms()), nil) }
             return (StepReport(id: step.id, op: step.op, outcome: .succeeded, detail: "Scrolled dx=\(dx) dy=\(dy)", tier: .coord, resolvedPoint: pt.map(PointBox.init), durationMs: ms()), nil)
@@ -1521,6 +1632,57 @@ public actor BatchExecutor {
             return (false, "Expected visible screen change after '\(step.id)', but screen did not change within \(timeout) ms")
         }
         return (true, nil)
+    }
+
+    private static func blockerCard(forFailure detail: String, failedPrompt: String) -> BlockerCardState? {
+        let low = detail.lowercased()
+        let promptOpt = failedPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : failedPrompt
+        if low.contains("accessibility") || low.contains("event tap is inactive") {
+            return BlockerCardState(
+                title: "Accessibility Permission Needed",
+                reason: detail,
+                actions: [.openSystemPrivacy(pane: "Privacy_Accessibility"), .openSettings(tab: "control"), .retry, .cancel],
+                failedPrompt: promptOpt
+            )
+        }
+        if low.contains("screen recording") {
+            return BlockerCardState(
+                title: "Screen Recording Needed",
+                reason: detail,
+                actions: [.openSystemPrivacy(pane: "Privacy_ScreenCapture"), .openSettings(tab: "control"), .retry, .cancel],
+                failedPrompt: promptOpt
+            )
+        }
+        if low.contains("blocked by safetygate") || low.contains("private mode") {
+            return BlockerCardState(
+                title: "Action Blocked",
+                reason: detail,
+                actions: [.switchToGuide, .openSettings(tab: "privacy"), .cancel],
+                failedPrompt: promptOpt
+            )
+        }
+        if low.contains("could not locate") || low.contains("window changed") || low.contains("stale") || low.contains("not found") {
+            return BlockerCardState(
+                title: "Target Not Found",
+                reason: detail,
+                actions: [.retry, .switchToGuide, .cancel],
+                failedPrompt: promptOpt
+            )
+        }
+        if low.contains("drive mode is off") {
+            return BlockerCardState(
+                title: "Drive Mode Disabled",
+                reason: detail,
+                actions: [.openSettings(tab: "control"), .switchToGuide, .cancel],
+                failedPrompt: promptOpt
+            )
+        }
+        return BlockerCardState(
+            title: "Step Blocked",
+            reason: detail,
+            actions: [.retry, .switchToGuide, .cancel],
+            failedPrompt: promptOpt
+        )
     }
 
     private static func describe(_ step: BatchAction, redactSecrets: Bool = true) -> String {

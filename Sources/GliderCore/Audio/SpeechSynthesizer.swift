@@ -19,6 +19,7 @@ public final class SpeechSynthesizer: NSObject {
     }
 
     public func stopSpeaking() {
+        let wasSpeaking = isSpeaking
         openaiTask?.cancel()
         openaiTask = nil
         if synthesizer.isSpeaking {
@@ -28,6 +29,9 @@ public final class SpeechSynthesizer: NSObject {
             audioPlayer?.stop()
         }
         audioPlayer = nil
+        if wasSpeaking {
+            SoundFeedback.noteSpeechStopped()
+        }
     }
 
     public func speak(_ rawText: String, config: GliderConfig) {

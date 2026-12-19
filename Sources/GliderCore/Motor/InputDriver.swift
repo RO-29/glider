@@ -88,8 +88,23 @@ public final class InputDriver: @unchecked Sendable {
         clickCount: Int = 1,
         rightButton: Bool = false,
         speed: CursorSpeed = .fast,
+        actionLabel: String? = nil,
+        isBackgroundGhost: Bool = false,
+        targetRect: CGRect? = nil,
         verifyBeforeMouseDown: (() -> Bool)? = nil
     ) -> Bool {
+        let cursorAction: AgentCursorAction = rightButton
+            ? .rightClick(label: actionLabel)
+            : (clickCount >= 2 ? .doubleClick(label: actionLabel) : .click(label: actionLabel))
+        Task { @MainActor in
+            RuntimeState.shared.moveOverlayCursor(
+                to: point,
+                clicked: false,
+                action: cursorAction,
+                isBackgroundGhost: isBackgroundGhost,
+                targetRect: targetRect
+            )
+        }
         guard glideMouse(to: point, speed: speed) else { return false }
         if isInterrupted() { return false }
         if let verify = verifyBeforeMouseDown, !verify() {
@@ -119,7 +134,14 @@ public final class InputDriver: @unchecked Sendable {
             if c < clickCount { usleep(28_000) }
         }
         Task { @MainActor in
-            RuntimeState.shared.moveOverlayCursor(to: point, clicked: true, allowPostClickGrace: true)
+            RuntimeState.shared.moveOverlayCursor(
+                to: point,
+                clicked: true,
+                allowPostClickGrace: true,
+                action: cursorAction,
+                isBackgroundGhost: isBackgroundGhost,
+                targetRect: targetRect
+            )
         }
         return !isInterrupted()
     }
@@ -129,6 +151,8 @@ public final class InputDriver: @unchecked Sendable {
         at point: CGPoint,
         clickCount: Int = 1,
         rightButton: Bool = false,
+        actionLabel: String? = nil,
+        targetRect: CGRect? = nil,
         verifyBeforeMouseDown: (() -> Bool)? = nil
     ) -> Bool {
         let saved = currentMouseLocation()
@@ -137,6 +161,9 @@ public final class InputDriver: @unchecked Sendable {
             clickCount: clickCount,
             rightButton: rightButton,
             speed: .instant,
+            actionLabel: actionLabel,
+            isBackgroundGhost: true,
+            targetRect: targetRect,
             verifyBeforeMouseDown: verifyBeforeMouseDown
         ) else {
             return false
@@ -166,6 +193,9 @@ public final class InputDriver: @unchecked Sendable {
             stateLock.withLock { _ = depressedButtons.remove(.left) }
             return false
         }
+        Task { @MainActor in
+            RuntimeState.shared.moveOverlayCursor(to: start, clicked: false, action: .drag, appendDragTrail: true)
+        }
         usleep(25_000)
 
         let steps = max(8, min(28, max(12, speed.maxGlideMs / 4)))
@@ -185,7 +215,9 @@ public final class InputDriver: @unchecked Sendable {
                 return false
             }
             if i == steps || i % 2 == 0 {
-                Task { @MainActor in RuntimeState.shared.moveOverlayCursor(to: pt, clicked: false) }
+                Task { @MainActor in
+                    RuntimeState.shared.moveOverlayCursor(to: pt, clicked: false, action: .drag, appendDragTrail: true)
+                }
             }
             usleep(10_000)
         }
@@ -194,7 +226,9 @@ public final class InputDriver: @unchecked Sendable {
         let upOK = stampAndPost(up, at: end)
         stateLock.withLock { _ = depressedButtons.remove(.left) }
         guard upOK else { return false }
-        Task { @MainActor in RuntimeState.shared.moveOverlayCursor(to: end, clicked: true) }
+        Task { @MainActor in
+            RuntimeState.shared.moveOverlayCursor(to: end, clicked: true, allowPostClickGrace: true, action: .drag, appendDragTrail: true)
+        }
         return !isInterrupted()
     }
 

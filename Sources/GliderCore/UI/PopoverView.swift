@@ -59,7 +59,7 @@ public struct PopoverView: View {
 
             HStack(spacing: 6) {
                 actionChip(
-                    state.isLiveModeActive ? "Live: ON" : "Live Mode",
+                    state.isLiveModeActive ? "Live: ON" : "Live",
                     icon: "waveform.badge.mic",
                     active: state.isLiveModeActive
                 ) {
@@ -72,9 +72,13 @@ public struct PopoverView: View {
                 ) {
                     VoiceEngine.shared.toggleListening()
                 }
-                actionChip("Command Bar", icon: "text.bubble", active: false) {
+                actionChip("Text", icon: "text.bubble", active: state.isPillInputActive) {
                     AppController.shared.closePopover()
                     CommandBarController.shared.show()
+                }
+                actionChip("Pen", icon: "pencil.tip.crop.circle", active: state.isScreenPenActive) {
+                    AppController.shared.closePopover()
+                    ScreenPenOverlayController.shared.toggle()
                 }
             }
 

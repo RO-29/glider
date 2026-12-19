@@ -63,6 +63,12 @@ public enum SafetyDecision: Sendable, Equatable {
     case hardBlock(SafetyRisk)
 }
 
+public enum GuardedVoiceDecision: Sendable, Equatable {
+    case approve
+    case deny
+    case ignore
+}
+
 public struct SafetyContext: Sendable {
     public let frontAppName: String
     public let frontBundleID: String
@@ -927,6 +933,12 @@ public final class SafetyGate {
             openedAt: now,
             expiresAt: expiresAt
         )
+        SoundFeedback.play(.confirm)
+        if RuntimeState.shared.isVoiceModeEnabled && !VoiceEngine.shared.isListening {
+            Task { @MainActor in
+                await VoiceEngine.shared.startListening()
+            }
+        }
 
         let approved = await withTaskCancellationHandler {
             await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
@@ -982,14 +994,43 @@ public final class SafetyGate {
         if approved && rememberForSession, let risk = pendingRisk {
             approveForSession(risk)
         }
+        let hadPending = pendingRequestId != nil
         pendingRisk = nil
         pendingRequestId = nil
         pendingOpenedAt = nil
         HardwareGuard.shared.setConfirming(false)
         RuntimeState.shared.pendingConfirmation = nil
+        if hadPending {
+            SoundFeedback.play(approved ? .approved : .denied)
+        }
         guard let cont = pendingContinuation else { return }
         pendingContinuation = nil
         cont.resume(returning: approved)
+    }
+
+    // Allow short spoken yes/no only during active Voice Mode after 0.60 s debounce with silent speakers.
+    public nonisolated static func evaluateGuardedVoiceDecision(
+        transcript: String,
+        voiceModeActive: Bool,
+        speakerAudioActive: Bool,
+        promptElapsedSeconds: Double
+    ) -> GuardedVoiceDecision {
+        guard voiceModeActive, !speakerAudioActive, promptElapsedSeconds.isFinite, promptElapsedSeconds >= 0.60 else {
+            return .ignore
+        }
+        let normalized = transcript
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?,;:"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        switch normalized {
+        case "yes", "approve":
+            return .approve
+        case "no", "deny", "cancel":
+            return .deny
+        default:
+            return .ignore
+        }
     }
 
     public nonisolated static func normalizeText(_ raw: String) -> String {
